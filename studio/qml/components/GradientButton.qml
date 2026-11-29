@@ -17,7 +17,7 @@ Button {
 
     readonly property int targetHeight: buttonSize === "sm" ? 28 : (buttonSize === "lg" ? 40 : 34)
     readonly property int hPadding: buttonSize === "sm" ? Theme.s3 : (buttonSize === "lg" ? Theme.s5 : Theme.s4)
-    readonly property int cornerRadius: pill ? Theme.radiusPill : (Theme.radiusMd + 2)
+    readonly property int cornerRadius: pill ? Theme.radiusPill : Theme.radiusMd + 1
 
     implicitWidth: Math.max(targetHeight, contentRow.implicitWidth + hPadding * 2)
     implicitHeight: targetHeight

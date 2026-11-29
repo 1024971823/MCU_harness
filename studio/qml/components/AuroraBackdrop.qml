@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import McuStudio
 
 Item {
@@ -9,166 +8,89 @@ Item {
 
     clip: true
 
-    Component {
-        id: auroraBlurEffect
-        MultiEffect {
-            blurEnabled: true
-            blur: 1.0
-            blurMax: 64
-        }
+    property real sweepPhase: 0.0
+
+    NumberAnimation on sweepPhase {
+        from: 0.0
+        to: 360.0
+        duration: 48000
+        loops: Animation.Infinite
+        running: root.animated && root.visible && Theme.animationsEnabled
     }
 
-    Item {
-        id: blobLayer
+    onSweepPhaseChanged: if (root.animated && root.visible) gridCanvas.requestPaint()
+
+    Connections {
+        target: Theme
+        function onIsDarkChanged() { gridCanvas.requestPaint() }
+    }
+
+    // Subtle Rhine Lab coordinate grid + crosshair registration marks + sweeping orbital arcs
+    Canvas {
+        id: gridCanvas
         anchors.fill: parent
-        layer.enabled: Theme.effectsEnabled
-        layer.effect: Theme.effectsEnabled ? auroraBlurEffect : null
+        Component.onCompleted: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
 
-        // Blob 1: Violet (top-left)
-        Item {
-            id: blobViolet
-            width: Math.max(360, root.width * 0.48)
-            height: width
-            x: root.width * 0.08
-            y: root.height * 0.04
+        onPaint: {
+            if (width <= 0 || height <= 0) return
+            var ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
 
-            Rectangle {
-                anchors.centerIn: parent
-                width: parent.width
-                height: parent.height
-                radius: width / 2
-                color: Theme.hueViolet
-                opacity: (Theme.effectsEnabled ? 0.14 : 0.04) * root.intensity
-            }
-            Rectangle {
-                visible: !Theme.effectsEnabled
-                anchors.centerIn: parent
-                width: parent.width * 0.68
-                height: width
-                radius: width / 2
-                color: Theme.hueViolet
-                opacity: 0.05 * root.intensity
-            }
-            Rectangle {
-                visible: !Theme.effectsEnabled
-                anchors.centerIn: parent
-                width: parent.width * 0.38
-                height: width
-                radius: width / 2
-                color: Theme.hueViolet
-                opacity: 0.05 * root.intensity
+            var alphaScale = Math.max(0.2, Math.min(1.5, root.intensity))
+            var spacing = 44
+
+            // Coordinate micro-dots + every 4th intersection crosshair '+'
+            ctx.fillStyle = Theme.alpha(Theme.borderStrong, (Theme.isDark ? 0.24 : 0.34) * alphaScale).toString()
+            ctx.strokeStyle = Theme.alpha(Theme.accent, (Theme.isDark ? 0.24 : 0.28) * alphaScale).toString()
+            ctx.lineWidth = 1
+
+            for (var ix = 1; ix * spacing < width; ++ix) {
+                var px = ix * spacing
+                for (var iy = 1; iy * spacing < height; ++iy) {
+                    var py = iy * spacing
+                    if (ix % 4 === 0 && iy % 4 === 0) {
+                        ctx.beginPath()
+                        ctx.moveTo(px - 3.5, py)
+                        ctx.lineTo(px + 3.5, py)
+                        ctx.moveTo(px, py - 3.5)
+                        ctx.lineTo(px, py + 3.5)
+                        ctx.stroke()
+                    } else {
+                        ctx.fillRect(px - 0.7, py - 0.7, 1.4, 1.4)
+                    }
+                }
             }
 
-            SequentialAnimation on x {
-                running: root.animated && root.visible && Theme.animationsEnabled
-                loops: Animation.Infinite
-                NumberAnimation { from: root.width * 0.06; to: root.width * 0.18; duration: 15000; easing.type: Easing.InOutSine }
-                NumberAnimation { from: root.width * 0.18; to: root.width * 0.06; duration: 15000; easing.type: Easing.InOutSine }
-            }
-            SequentialAnimation on y {
-                running: root.animated && root.visible && Theme.animationsEnabled
-                loops: Animation.Infinite
-                NumberAnimation { from: root.height * 0.02; to: root.height * 0.14; duration: 17000; easing.type: Easing.InOutSine }
-                NumberAnimation { from: root.height * 0.14; to: root.height * 0.02; duration: 17000; easing.type: Easing.InOutSine }
-            }
-        }
+            // Sweeping orbital telemetry arcs (top-right & bottom-left)
+            var rot = (root.sweepPhase * Math.PI) / 180.0
+            var rOuter = Math.min(width, height) * 0.44
+            var cxTop = width * 0.86
+            var cyTop = height * 0.16
 
-        // Blob 2: Indigo (center-right)
-        Item {
-            id: blobIndigo
-            width: Math.max(380, root.width * 0.50)
-            height: width
-            x: root.width * 0.42
-            y: root.height * 0.12
+            ctx.strokeStyle = Theme.alpha(Theme.accent, (Theme.isDark ? 0.14 : 0.12) * alphaScale).toString()
+            ctx.lineWidth = 1.2
+            ctx.beginPath()
+            ctx.arc(cxTop, cyTop, rOuter, rot, rot + Math.PI * 1.1)
+            ctx.stroke()
 
-            Rectangle {
-                anchors.centerIn: parent
-                width: parent.width
-                height: parent.height
-                radius: width / 2
-                color: Theme.hueIndigo
-                opacity: (Theme.effectsEnabled ? 0.13 : 0.04) * root.intensity
-            }
-            Rectangle {
-                visible: !Theme.effectsEnabled
-                anchors.centerIn: parent
-                width: parent.width * 0.68
-                height: width
-                radius: width / 2
-                color: Theme.hueIndigo
-                opacity: 0.05 * root.intensity
-            }
-            Rectangle {
-                visible: !Theme.effectsEnabled
-                anchors.centerIn: parent
-                width: parent.width * 0.38
-                height: width
-                radius: width / 2
-                color: Theme.hueIndigo
-                opacity: 0.05 * root.intensity
-            }
+            ctx.strokeStyle = Theme.alpha(Theme.hueCyan, (Theme.isDark ? 0.13 : 0.11) * alphaScale).toString()
+            ctx.beginPath()
+            ctx.arc(cxTop, cyTop, rOuter * 0.72, -rot * 0.8, -rot * 0.8 + Math.PI * 0.85)
+            ctx.stroke()
 
-            SequentialAnimation on x {
-                running: root.animated && root.visible && Theme.animationsEnabled
-                loops: Animation.Infinite
-                NumberAnimation { from: root.width * 0.46; to: root.width * 0.32; duration: 16500; easing.type: Easing.InOutSine }
-                NumberAnimation { from: root.width * 0.32; to: root.width * 0.46; duration: 16500; easing.type: Easing.InOutSine }
-            }
-            SequentialAnimation on y {
-                running: root.animated && root.visible && Theme.animationsEnabled
-                loops: Animation.Infinite
-                NumberAnimation { from: root.height * 0.14; to: root.height * 0.04; duration: 14000; easing.type: Easing.InOutSine }
-                NumberAnimation { from: root.height * 0.04; to: root.height * 0.14; duration: 14000; easing.type: Easing.InOutSine }
-            }
-        }
-
-        // Blob 3: Cyan (lower center)
-        Item {
-            id: blobCyan
-            width: Math.max(320, root.width * 0.42)
-            height: width
-            x: root.width * 0.24
-            y: root.height * 0.34
-
-            Rectangle {
-                anchors.centerIn: parent
-                width: parent.width
-                height: parent.height
-                radius: width / 2
-                color: Theme.hueCyan
-                opacity: (Theme.effectsEnabled ? 0.11 : 0.03) * root.intensity
-            }
-            Rectangle {
-                visible: !Theme.effectsEnabled
-                anchors.centerIn: parent
-                width: parent.width * 0.68
-                height: width
-                radius: width / 2
-                color: Theme.hueCyan
-                opacity: 0.04 * root.intensity
-            }
-            Rectangle {
-                visible: !Theme.effectsEnabled
-                anchors.centerIn: parent
-                width: parent.width * 0.38
-                height: width
-                radius: width / 2
-                color: Theme.hueCyan
-                opacity: 0.04 * root.intensity
-            }
-
-            SequentialAnimation on x {
-                running: root.animated && root.visible && Theme.animationsEnabled
-                loops: Animation.Infinite
-                NumberAnimation { from: root.width * 0.20; to: root.width * 0.34; duration: 18000; easing.type: Easing.InOutSine }
-                NumberAnimation { from: root.width * 0.34; to: root.width * 0.20; duration: 18000; easing.type: Easing.InOutSine }
-            }
-            SequentialAnimation on y {
-                running: root.animated && root.visible && Theme.animationsEnabled
-                loops: Animation.Infinite
-                NumberAnimation { from: root.height * 0.36; to: root.height * 0.24; duration: 15500; easing.type: Easing.InOutSine }
-                NumberAnimation { from: root.height * 0.24; to: root.height * 0.36; duration: 15500; easing.type: Easing.InOutSine }
-            }
+            // Corner blueprint brackets
+            var m = 16
+            var bl = 12
+            ctx.strokeStyle = Theme.alpha(Theme.borderStrong, (Theme.isDark ? 0.38 : 0.45) * alphaScale).toString()
+            ctx.lineWidth = 1.1
+            ctx.beginPath()
+            // Top-left
+            ctx.moveTo(m, m + bl); ctx.lineTo(m, m); ctx.lineTo(m + bl, m)
+            // Bottom-right
+            ctx.moveTo(width - m - bl, height - m); ctx.lineTo(width - m, height - m); ctx.lineTo(width - m, height - m - bl)
+            ctx.stroke()
         }
     }
 }

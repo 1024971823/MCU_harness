@@ -107,6 +107,14 @@ Item {
                                 spacing: 3
 
                                 Text {
+                                    text: "SEC-03 // TELEMETRY MODULES"
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 10
+                                    font.weight: Theme.weightBold
+                                    color: Theme.accent
+                                }
+
+                                Text {
                                     Layout.fillWidth: true
                                     text: qsTr("Workbench Plugins")
                                     font.family: Theme.fontSans

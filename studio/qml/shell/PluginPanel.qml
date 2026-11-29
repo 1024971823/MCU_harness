@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import McuStudio
 import "../components"
@@ -10,12 +11,13 @@ Rectangle {
     property string activePlugin: "probe"
     property bool panelOpen: false
 
+    signal pluginSelected(string pluginId)
     signal maximizeRequested()
     signal closeRequested()
     signal toastRequested(string msg, string level)
 
     function clampWidth(w) {
-        return Math.max(320, Math.min(720, Math.round(w)))
+        return Math.max(360, Math.min(760, Math.round(w)))
     }
 
     property int targetWidth: clampWidth(Settings.pluginPanelWidth || Theme.pluginPanelDefaultWidth)
@@ -66,17 +68,25 @@ Rectangle {
         }
     }
 
+    // Left hairline border
+    Divider {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        orientation: Qt.Vertical
+        width: 1
+    }
+
     ResizeHandle {
         id: resizeHandle
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: 4
+        width: 5
         z: 2
         orientation: Qt.Vertical
 
         onDraggedDelta: function(delta) {
-            // Left handle: dragging left (negative delta) widens the right-side panel
             root.targetWidth = root.clampWidth(root.targetWidth - delta)
         }
         onDragFinished: {
@@ -84,16 +94,21 @@ Rectangle {
         }
     }
 
+    // Fixed targetWidth inner wrapper prevents content squishing during slide animation
     ColumnLayout {
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
         anchors.leftMargin: 4
+        width: Math.max(356, root.targetWidth - 4)
         spacing: 0
 
+        // Top Inspector Header + Maximize / Close
         PanelHeader {
             Layout.fillWidth: true
             icon: root.pluginMeta ? root.pluginMeta.icon : Icons.cpu
             hue: root.pluginMeta ? root.pluginMeta.hue : Theme.hueAmber
-            title: root.pluginMeta ? root.pluginMeta.name : qsTr("Plugin")
+            title: root.pluginMeta ? root.pluginMeta.name : qsTr("Telemetry")
             maximizable: true
             maximized: false
             closable: true
@@ -101,12 +116,124 @@ Rectangle {
             onCloseRequested: root.closeRequested()
         }
 
-        Loader {
-            id: pluginLoader
+        // Built-in Rhine Telemetry Tab Strip (replaces separate right PluginBar rail)
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 34
+            color: Theme.bgSidebar
+
+            Divider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+            }
+
+            Flickable {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.s2
+                anchors.rightMargin: Theme.s2
+                contentWidth: tabRow.implicitWidth
+                contentHeight: height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                RowLayout {
+                    id: tabRow
+                    height: parent.height
+                    spacing: 2
+
+                    Repeater {
+                        model: PluginRegistry.plugins
+
+                        delegate: Rectangle {
+                            id: tabBtn
+                            required property var modelData
+                            readonly property bool isSelected: root.activePlugin === modelData.id
+                            readonly property bool pluginEnabled: PluginRegistry.isEnabled(modelData.id)
+
+                            visible: pluginEnabled || isSelected
+                            Layout.preferredHeight: 33
+                            implicitWidth: tabInner.implicitWidth + Theme.s2 + 6
+                            color: isSelected
+                                ? Theme.bgSurface
+                                : (tabHover.hovered ? Theme.bgHover : "transparent")
+                            radius: Theme.radiusSm
+
+                            Behavior on color {
+                                ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 }
+                            }
+
+                            HoverHandler {
+                                id: tabHover
+                                cursorShape: Qt.PointingHandCursor
+                            }
+                            TapHandler {
+                                onTapped: root.pluginSelected(tabBtn.modelData.id)
+                            }
+
+                            RowLayout {
+                                id: tabInner
+                                anchors.centerIn: parent
+                                spacing: 4
+
+                                Icon {
+                                    name: tabBtn.modelData.icon
+                                    size: 12
+                                    color: tabBtn.isSelected ? tabBtn.modelData.hue : Theme.textMuted
+                                }
+
+                                Text {
+                                    text: tabBtn.modelData.name
+                                    font.family: Theme.fontSans
+                                    font.pixelSize: Theme.textXs
+                                    font.weight: tabBtn.isSelected ? Theme.weightSemiBold : Theme.weightMedium
+                                    color: tabBtn.isSelected ? Theme.textPrimary : Theme.textSecondary
+                                }
+                            }
+
+                            // Active Rhine bottom indicator
+                            Rectangle {
+                                visible: tabBtn.isSelected
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 2
+                                color: tabBtn.modelData.hue
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            active: root.visible && root.activePlugin.length > 0
-            sourceComponent: root.componentForPlugin(root.activePlugin)
+            clip: true
+
+            Loader {
+                id: pluginLoader
+                anchors.fill: parent
+                active: root.visible && root.activePlugin.length > 0
+                sourceComponent: root.componentForPlugin(root.activePlugin)
+                onLoaded: {
+                    if (Theme.animationsEnabled && item) {
+                        item.opacity = 0.0
+                        fadeAnim.target = item
+                        fadeAnim.restart()
+                    }
+                }
+            }
+
+            NumberAnimation {
+                id: fadeAnim
+                property: "opacity"
+                from: 0.0
+                to: 1.0
+                duration: 160
+                easing.type: Theme.easingType
+            }
         }
     }
 

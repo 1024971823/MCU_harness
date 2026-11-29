@@ -1,5 +1,6 @@
 #include "models/ConversationModel.h"
 #include "models/LogModel.h"
+#include "models/SessionModel.h"
 #include "models/WatchModel.h"
 
 #include <QJsonArray>
@@ -18,6 +19,7 @@ private slots:
     void testLoadFromSessionMessagesWithReasoning();
     void testLogModelRingAndFilter();
     void testWatchModelChangeSerial();
+    void testSessionMetaArchivePinTagsDelete();
 };
 
 void TestModels::testAll27ToolTitles() {
@@ -263,6 +265,51 @@ void TestModels::testWatchModelChangeSerial() {
     watch.updateFromSnapshot(obj, {QStringLiteral("g_ticks")});
     QCOMPARE(watch.data(watch.index(0), WatchModel::ChangeSerialRole).toInt(), 1);
     QCOMPARE(watch.data(watch.index(0), WatchModel::ChangedRole).toBool(), true);
+}
+
+void TestModels::testSessionMetaArchivePinTagsDelete() {
+    SessionModel sessions;
+    QJsonArray arr{
+        QJsonObject{
+            {QStringLiteral("session_id"), QStringLiteral("s-1")},
+            {QStringLiteral("message_count"), 4},
+            {QStringLiteral("updated_at"), 1764142600.0},
+            {QStringLiteral("preview"), QStringLiteral("Debug TIM1")},
+            {QStringLiteral("title"), QStringLiteral("TIM1 Bring-up")},
+            {QStringLiteral("pinned"), true},
+            {QStringLiteral("archived"), false},
+            {QStringLiteral("tags"), QJsonArray{QStringLiteral("Bring-Up"), QStringLiteral("PWM")}},
+        },
+        QJsonObject{
+            {QStringLiteral("session_id"), QStringLiteral("s-2")},
+            {QStringLiteral("message_count"), 2},
+            {QStringLiteral("updated_at"), 1764142500.0},
+            {QStringLiteral("preview"), QStringLiteral("Old fault")},
+            {QStringLiteral("pinned"), false},
+            {QStringLiteral("archived"), true},
+            {QStringLiteral("tags"), QJsonArray{QStringLiteral("HardFault")}},
+        },
+    };
+    sessions.updateSessions(arr, QStringLiteral("s-1"));
+    QCOMPARE(sessions.rowCount(), 2);
+    QCOMPARE(sessions.data(sessions.index(0), SessionModel::TitleRole).toString(), QStringLiteral("TIM1 Bring-up"));
+    QCOMPARE(sessions.data(sessions.index(0), SessionModel::PinnedRole).toBool(), true);
+    QCOMPARE(sessions.data(sessions.index(0), SessionModel::ArchivedRole).toBool(), false);
+    QCOMPARE(sessions.data(sessions.index(0), SessionModel::TagsRole).toStringList(),
+             QStringList({QStringLiteral("Bring-Up"), QStringLiteral("PWM")}));
+    QCOMPARE(sessions.data(sessions.index(1), SessionModel::ArchivedRole).toBool(), true);
+
+    sessions.updateSessionMetaLocal(QStringLiteral("s-2"), true, false, true, true, true, QStringLiteral("Restored Fault"), true,
+                                    {QStringLiteral("HardFault"), QStringLiteral("Verified")});
+    QCOMPARE(sessions.data(sessions.index(1), SessionModel::ArchivedRole).toBool(), false);
+    QCOMPARE(sessions.data(sessions.index(1), SessionModel::PinnedRole).toBool(), true);
+    QCOMPARE(sessions.data(sessions.index(1), SessionModel::TitleRole).toString(), QStringLiteral("Restored Fault"));
+    QCOMPARE(sessions.data(sessions.index(1), SessionModel::TagsRole).toStringList(),
+             QStringList({QStringLiteral("HardFault"), QStringLiteral("Verified")}));
+
+    sessions.removeSessionLocal(QStringLiteral("s-1"));
+    QCOMPARE(sessions.rowCount(), 1);
+    QCOMPARE(sessions.data(sessions.index(0), SessionModel::SessionIdRole).toString(), QStringLiteral("s-2"));
 }
 
 QTEST_MAIN(TestModels)

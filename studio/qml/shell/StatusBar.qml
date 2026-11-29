@@ -14,9 +14,11 @@ Rectangle {
     signal openApprovalDialog()
     signal openLicenseDialog()
     signal openUpdateDialog()
+    signal openAiConnectRequested(string tab)
 
     readonly property var probeObj: Workbench.probe || ({})
     readonly property string modeName: Workbench.interlockMode || "interactive"
+    readonly property bool needsAiSetup: Workbench.engineStatus === "ready" && !Workbench.llmConfigured
 
     Divider {
         anchors.top: parent.top
@@ -30,6 +32,17 @@ Rectangle {
         anchors.leftMargin: Theme.s3
         anchors.rightMargin: Theme.s3
         spacing: Theme.s2 + 2
+
+        // Rhine coordinate stamp
+        Text {
+            text: "RL-SYS"
+            font.family: Theme.fontMono
+            font.pixelSize: 10
+            font.weight: Theme.weightBold
+            color: Theme.accent
+        }
+
+        Divider { orientation: Qt.Vertical; Layout.preferredHeight: 12 }
 
         // Engine status dot + label
         RowLayout {
@@ -61,22 +74,29 @@ Rectangle {
 
         Divider { orientation: Qt.Vertical; Layout.preferredHeight: 12 }
 
-        // Provider / model pill
+        // Provider / model pill (or Connect AI guidance pill when standby)
         Pill {
             compact: true
             clickable: true
-            hue: Theme.hueIndigo
-            icon: Icons.sparkles
-            text: (Workbench.provider || Settings.provider || "deepseek") + " · " + (Workbench.model || Settings.model || "deepseek-chat")
-            tooltipText: qsTr("Configure AI Model & Provider")
-            onClicked: root.openSettingsSection("model")
+            dot: root.needsAiSetup
+            hue: root.needsAiSetup ? Theme.hueAmber : Theme.hueIndigo
+            icon: root.needsAiSetup ? Icons.plugZap : Icons.sparkles
+            text: root.needsAiSetup
+                ? qsTr("AI Not Connected · Setup")
+                : ((Workbench.provider || Settings.provider || "deepseek") + " · " + (Workbench.model || Settings.model || "default"))
+            tooltipText: root.needsAiSetup
+                ? qsTr("Connect an API key or sign in to enable AI chat")
+                : (Settings.accountSignedIn
+                    ? qsTr("Signed in as %1 — Click to configure model").arg(Settings.accountEmail)
+                    : qsTr("Configure AI Model & Provider"))
+            onClicked: root.needsAiSetup ? root.openAiConnectRequested("api") : root.openSettingsSection("model")
         }
 
-        // Probe state (hueAmber chip)
+        // Probe state
         Pill {
             compact: true
             clickable: true
-            hue: root.probeObj.connected ? Theme.hueAmber : Theme.hueSlate
+            hue: root.probeObj.connected ? (root.probeObj.halted ? Theme.hueAmber : Theme.hueEmerald) : Theme.hueSlate
             icon: root.probeObj.connected ? Icons.cpu : Icons.unplug
             text: {
                 if (!root.probeObj.connected) return qsTr("Probe: Disconnected")
@@ -88,7 +108,7 @@ Rectangle {
             onClicked: root.openPluginRequested("probe")
         }
 
-        // Interlock mode (read_only emerald, interactive amber, auto_safe rose)
+        // Interlock mode
         Pill {
             compact: true
             clickable: true
@@ -149,7 +169,7 @@ Rectangle {
             icon: Icons.keyRound
             hue: License.status === "active"
                 ? Theme.hueEmerald
-                : (License.status === "expired" ? Theme.hueRose : Theme.hueViolet)
+                : (License.status === "expired" ? Theme.hueRose : Theme.hueAmber)
             text: {
                 if (License.status === "active") return License.tier || qsTr("Pro")
                 if (License.status === "expired") return qsTr("Expired")
@@ -161,7 +181,6 @@ Rectangle {
 
         Divider { orientation: Qt.Vertical; Layout.preferredHeight: 12 }
 
-        // Version
         Text {
             text: "v" + (AppInfo.version || "1.0.0")
             font.family: Theme.fontMono

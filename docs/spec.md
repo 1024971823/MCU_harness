@@ -1,6 +1,6 @@
 # MCU 调试友好型 Agent Harness 开发需求与架构汇总
 
-> 本文档整理自前期技术沟通，旨在作为项目设计蓝图与开发输入，可直接提供给 Antigravity 等 AI 编程助手用于搭建项目脚手架与逐步开发。
+> 注：第 1–5 节保留项目立项初期的需求蓝图与技术选型对照；当前 **v0.5.0** 与 **MCU Harness Studio v2 "Aurora"** 的完整实际落地架构请参见 [第 6 节](#6-实际落地架构与演进同步当前-v050--mcu-harness-studio-v2-aurora) 与 [README.md](../README.md)。
 
 ## 1. 项目定位与核心目标
 
@@ -95,16 +95,20 @@
 
 ---
 
-## 6. 实际落地架构与演进同步（Linux + STM32H563 + SEGGER J-Link）
+## 6. 实际落地架构与演进同步（当前 v0.5.0 / MCU Harness Studio v2 "Aurora"）
 
-在项目实际推进中，已针对目标硬件 **STM32H563（Cortex-M33）+ SEGGER J-Link + Ozone** 完成了以下技术选型收敛与 Phase 1 落地（详见 [hardware_target.md](hardware_target.md)）：
+当前项目已超越最初的 3 阶段 MCP 原型规划，完成了 **纯 Python 核心硬件/工程层 + 独立第三方 Agent Harness + 原生 Qt 6 商业级桌面 IDE** 的全链路交付（硬件与安全决策详见 [hardware_target.md](hardware_target.md)，桌面端视觉规范见 [DESIGN.md](../studio/docs/DESIGN.md)）：
 
-1. **宿主与构建系统**：以 Linux 为开发宿主，[`build_firmware`](../src/mcu_harness/build/runner.py) 同时支持 **CMake（Ninja/Make）** 与传统 **Makefile（`make`/`gmake`/`mingw32-make`）** 工程，并自动提取 GCC/ld/CMake/Make 诊断与 `arm-none-eabi-size` 内存占用。
-2. **探针直连架构（`DebugProbe` + `pylink-square`）**：
-   - Phase 1 通过 [`JLinkProbe`](../src/mcu_harness/probe/jlink.py)（基于 `pylink-square` 调用 `libjlinkarm.so`）直连 J-Link，附着时不触发芯片复位、读内存/外设寄存器无需暂停 CPU、恢复运行走 `JLINKARM_Go` 继续执行而不复位，从而与 Ozone 人工调试和平共存。
-   - Phase 2 再按需引入 `JLinkGDBServerCLExe + pygdbmi` 处理源码级断点与调用栈回溯。
-3. **零外部依赖的 SVD 与 ELF 解析层**：
-   - [`mcu_harness.svd`](../src/mcu_harness/svd/parser.py) 基于 Python 标准库解析 `.svd`/`.svd.gz`，支持 `derivedFrom` 派生外设增量覆盖、外设默认访问权限继承、`<dim>` 数组展开、`<cluster>` 簇展开与 ST 寄存器前缀自动剥离。
-   - [`mcu_harness.elf`](../src/mcu_harness/elf/symbols.py) 基于标准库直接读取 ELF32/ELF64 `.symtab`，自动将 ARM Thumb 函数符号地址最低位（LSB）清零对齐，并用于自动定位 `_SEGGER_RTT` 控制块地址。
-4. **单向锁层级的非阻塞 RTT 日志采集**：
-   - [`RttLogCollector`](../src/mcu_harness/log/rtt_collector.py) 与 [`ProbeManager`](../src/mcu_harness/probe/manager.py) 严格遵循 `_ctrl_lock -> _pm._lock` 的单向锁序，断连回调与线程回收均在锁外执行，消除并发死锁隐患。
+1. **宿主、工程发现与无头构建层（`config/` / `build/`）**：
+   - `inspect_project` 自动识别 `.ioc` / CMake / Makefile / 最新 `.elf` 与 `.svd` 并支持生成 `mcu-harness.toml`；
+   - [`build_firmware`](../src/mcu_harness/build/runner.py) 同时兼容 **CMake（Ninja/Make）** 与传统 **Makefile（`make`/`gmake`/`mingw32-make`）**，支持零 `bear` 导出 `compile_commands.json`，并自带基于 `.elf/.map` 的分层内存权重与 DMA(`CCMRAM`/`DTCM`)/栈风险审计。
+2. **多探针抽象与纯 Python 硬件诊断层（`probe/` / `svd/` / `elf/` / `dwarf/` / `diagnose/` / `rtos/` / `trace/` / `hil/` / `crash/` / `log/` / `arch/`）**：
+   - **探针矩阵**：统一 `DebugProbe` 接口支持 [`JLinkProbe`](../src/mcu_harness/probe/jlink.py)（基于 `pylink-square` 非侵入读写与 `JLINKARM_Go` 与 Ozone 共存）、`OpenOCDProbe`（TCL RPC 兼容 ST-Link/CMSIS-DAP/DAPLink）与 `MockProbe` 故障注入；
+   - **零外部依赖解析层**：纯标准库解析 `.svd`/`.svd.gz`（含 `derivedFrom`/`dim`/`cluster`）、ELF32/ELF64 `.symtab` 与 DWARF v2~v5（实现免停机结构体读取与高频采样 `watch_variable`）；
+   - **深度硬件感知与闭环工具**：覆盖跨外设因果体检（RCC/NVIC/GPIO/错误标志）、FreeRTOS/Zephyr/RT-Thread 任务栈水位透视、CoreSight DWT 周期测速/PCSR 热点/数据观察点、CSV/sigrok 逻辑分析与声明式 Safe-Off HIL 测试引擎、Armv6-M/v7-M/v8-M 全系死机尸检、双模非阻塞 RTT + POSIX/pyserial UART 环形日志（严格遵循 `_ctrl_lock -> _pm._lock` 单向锁序），以及 4 层嵌入式架构扫描与 PAL/BSP/Service C11 脚手架。
+3. **独立第三方 Agent Harness 与不可绕过 HITL 安全护栏（`agent/` / `safety/` / `server.py`）**：
+   - 纯 Python 标准库实现多厂商 LLM 路由（OpenAI / DeepSeek / Qwen / OpenRouter / Ollama / vLLM / Anthropic / Gemini / Mock），支持统一实时思考链事件 **`reasoning_delta`**（涵盖 `reasoning_content`、`<think>...</think>` 分片识别、Anthropic `thinking_budget` SSE 与 Gemini `:streamGenerateContent?alt=sse`）；
+   - 统一 27 工具注册表在危险工具 Schema 中**物理移除 `confirm` 参数**，由 `HarnessInterlock` 与 `SafetyGuard` 强制执行 Option Bytes / `Product State` 硬拒绝与 SVD/Diff 人工审批弹窗；支持 `mcu-agent` 终端 TUI、`mcu-rpc` NDJSON stdio 桥接与 21 工具 FastMCP Server。
+4. **商业级原生 Qt 6 QML + C++20 桌面 IDE（MCU Harness Studio v2 "Aurora"，`studio/`）**：
+   - **解耦现代 IDE 布局**：`NavRail` 左侧导航、`TopBar` 项目与状态顶栏、`ThreadsPanel` 会话列表、`ChatPage` 实时流式对话与可折叠 `ThinkingBlock` / `ActivityPill`、`PluginBar` + 可拖拽/全屏最大化 `PluginPanel`（内含 Probe / Live Watch 24 点波形 / RTOS / Serial Console / Safety Audit / Engine Logs 六大响应式插件）、独立 Skills / Plugins / History / Settings 页面及 `Ctrl+K` 命令面板；
+   - **商业化与交付**：TweetNaCl Ed25519 离线授权（`MCUH1.<payload>.<sig>`）与 14 天 HMAC-SHA256 防回拨试用、Ed25519 签名更新检查、POSIX/Windows 崩溃捕获与脱敏诊断 `.zip` 导出、725 条中英双语实时切换、88 态无头视觉验收，以及 Linux `.deb`/AppImage 与 Windows Inno Setup CI 流水线。

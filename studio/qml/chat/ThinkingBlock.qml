@@ -50,7 +50,7 @@ Item {
         anchors.leftMargin: 40
         implicitHeight: contentCol.implicitHeight
 
-        // 2px vertical brand gradient rule along the left edge
+        // 2px vertical Rhine telemetry rule along the left edge
         Rectangle {
             id: gradientRule
             anchors.left: parent.left
@@ -63,8 +63,8 @@ Item {
             opacity: root.streaming ? 0.95 : (root.bodyVisible ? 0.72 : 0.42)
 
             gradient: Gradient {
-                GradientStop { position: 0.0; color: Theme.brandA }
-                GradientStop { position: 1.0; color: Theme.brandC }
+                GradientStop { position: 0.0; color: Theme.accent }
+                GradientStop { position: 1.0; color: Theme.hueCyan }
             }
         }
 

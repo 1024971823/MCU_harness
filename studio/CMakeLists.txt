@@ -253,6 +253,12 @@ set(STUDIO_QML_FILES
     qml/components/PanelHeader.qml
     qml/components/SearchField.qml
     qml/components/ResizeHandle.qml
+    qml/components/RhineLogoMark.qml
+    qml/components/RhineBootOverlay.qml
+    qml/components/OrbitalGauge.qml
+    qml/components/TelemetryBarChart.qml
+    qml/components/SignalChainDiagram.qml
+    qml/components/DataFlowDiagram.qml
     qml/shell/NavRail.qml
     qml/shell/TopBar.qml
     qml/shell/ThreadsPanel.qml
@@ -273,6 +279,7 @@ set(STUDIO_QML_FILES
     qml/chat/ActivityPill.qml
     qml/chat/Composer.qml
     qml/chat/ChatEmptyState.qml
+    qml/chat/ProjectTelemetryView.qml
     qml/chat/SkillPicker.qml
     qml/plugins/ProbePlugin.qml
     qml/plugins/WatchPlugin.qml
@@ -281,6 +288,7 @@ set(STUDIO_QML_FILES
     qml/plugins/AuditPlugin.qml
     qml/plugins/EngineLogPlugin.qml
     qml/dialogs/CommandPalette.qml
+    qml/dialogs/AiConnectDialog.qml
     qml/dialogs/ApprovalDialog.qml
     qml/dialogs/OnboardingWizard.qml
     qml/dialogs/LicenseDialog.qml

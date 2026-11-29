@@ -26,6 +26,22 @@ QStringList defaultEnabledPlugins() {
     };
 }
 
+QString normalizeApiFormat(const QString &value) {
+    const QString fmt = value.trimmed().toLower();
+    if (fmt == QStringLiteral("openai_responses") ||
+        fmt == QStringLiteral("responses") ||
+        fmt == QStringLiteral("openai-responses")) {
+        return QStringLiteral("openai_responses");
+    }
+    if (fmt == QStringLiteral("anthropic")) {
+        return QStringLiteral("anthropic");
+    }
+    if (fmt == QStringLiteral("gemini")) {
+        return QStringLiteral("gemini");
+    }
+    return QStringLiteral("openai");
+}
+
 } // namespace
 
 AppSettings::AppSettings(bool ephemeral, QObject *parent)
@@ -48,7 +64,11 @@ void AppSettings::loadFromStorage() {
     m_provider = m_settings.value(QStringLiteral("agent/provider"), QStringLiteral("deepseek")).toString();
     m_model = m_settings.value(QStringLiteral("agent/model"), QString()).toString();
     m_baseUrl = m_settings.value(QStringLiteral("agent/baseUrl"), QString()).toString();
+    m_apiFormat = normalizeApiFormat(m_settings.value(QStringLiteral("agent/apiFormat"), QStringLiteral("openai")).toString());
+    m_extraHeaders.clear(); // Custom headers may carry auth secrets; stored in engine ~/.config/mcu-harness/agent.toml (0600) only
     m_apiKey.clear(); // API keys are never persisted to QSettings; stored in engine ~/.config/mcu-harness/agent.toml (0600) only
+    m_accountEmail = m_settings.value(QStringLiteral("account/email"), QString()).toString();
+    m_accountGatewayUrl = m_settings.value(QStringLiteral("account/gatewayUrl"), QStringLiteral("https://api.mcuharness.dev/v1")).toString();
     m_interlockMode = m_settings.value(QStringLiteral("agent/interlockMode"), QStringLiteral("interactive")).toString();
     m_mockLlm = m_settings.value(QStringLiteral("agent/mockLlm"), false).toBool();
 
@@ -156,11 +176,55 @@ void AppSettings::setBaseUrl(const QString &value) {
     }
 }
 
+void AppSettings::setApiFormat(const QString &value) {
+    const QString norm = normalizeApiFormat(value);
+    if (m_apiFormat != norm) {
+        m_apiFormat = norm;
+        saveKey(QStringLiteral("agent/apiFormat"), norm);
+        emit apiFormatChanged();
+    }
+}
+
+void AppSettings::setExtraHeaders(const QString &value) {
+    const QString trimmed = value.trimmed();
+    if (m_extraHeaders != trimmed) {
+        m_extraHeaders = trimmed;
+        emit extraHeadersChanged();
+    }
+}
+
 void AppSettings::setApiKey(const QString &value) {
     const QString trimmed = value.trimmed();
     if (m_apiKey != trimmed) {
         m_apiKey = trimmed;
         emit apiKeyChanged();
+    }
+}
+
+void AppSettings::setAccountEmail(const QString &value) {
+    const QString trimmed = value.trimmed();
+    if (m_accountEmail != trimmed) {
+        m_accountEmail = trimmed;
+        saveKey(QStringLiteral("account/email"), trimmed);
+        emit accountChanged();
+    }
+}
+
+void AppSettings::setAccountGatewayUrl(const QString &value) {
+    const QString trimmed = value.trimmed();
+    const QString next = trimmed.isEmpty() ? QStringLiteral("https://api.mcuharness.dev/v1") : trimmed;
+    if (m_accountGatewayUrl != next) {
+        m_accountGatewayUrl = next;
+        saveKey(QStringLiteral("account/gatewayUrl"), next);
+        emit accountChanged();
+    }
+}
+
+void AppSettings::clearAccount() {
+    if (!m_accountEmail.isEmpty()) {
+        m_accountEmail.clear();
+        saveKey(QStringLiteral("account/email"), QString());
+        emit accountChanged();
     }
 }
 
@@ -360,6 +424,20 @@ void AppSettings::setConnectionTestResult(bool ok, const QString &message) {
     emit connectionTestChanged();
 }
 
+void AppSettings::setFetchingModels(bool fetching) {
+    if (m_fetchingModels != fetching) {
+        m_fetchingModels = fetching;
+        emit fetchedModelsChanged();
+    }
+}
+
+void AppSettings::setFetchedModelsResult(const QStringList &models, const QString &error) {
+    m_fetchingModels = false;
+    m_fetchedModels = models;
+    m_fetchedModelsError = error;
+    emit fetchedModelsChanged();
+}
+
 void AppSettings::setWatchExpressions(const QStringList &value) {
     if (m_watchExpressions != value) {
         m_watchExpressions = value;
@@ -448,6 +526,17 @@ void AppSettings::addRecentProject(const QString &path) {
     emit recentProjectsChanged();
 }
 
+void AppSettings::removeRecentProject(const QString &path) {
+    const QString cleaned = QDir::cleanPath(path.trimmed());
+    if (cleaned.isEmpty()) {
+        return;
+    }
+    if (m_recentProjects.removeAll(cleaned) > 0) {
+        saveKey(QStringLiteral("workspace/recentProjects"), m_recentProjects);
+        emit recentProjectsChanged();
+    }
+}
+
 void AppSettings::clearRecentProjects() {
     if (!m_recentProjects.isEmpty()) {
         m_recentProjects.clear();
@@ -461,6 +550,9 @@ void AppSettings::resetToDefaults() {
         m_settings.clear();
         m_settings.sync();
     }
+    m_fetchedModels.clear();
+    m_fetchedModelsError.clear();
+    m_fetchingModels = false;
     loadFromStorage();
     emit themeChanged();
     emit languageChanged();
@@ -468,7 +560,11 @@ void AppSettings::resetToDefaults() {
     emit providerChanged();
     emit modelChanged();
     emit baseUrlChanged();
+    emit apiFormatChanged();
+    emit extraHeadersChanged();
     emit apiKeyChanged();
+    emit accountChanged();
+    emit fetchedModelsChanged();
     emit interlockModeChanged();
     emit mockLlmChanged();
     emit autoStartEngineChanged();

@@ -50,7 +50,7 @@ Item {
         anchors.bottom: parent.bottom
         anchors.margins: Theme.s4
         spacing: Theme.s2
-        width: 360
+        width: Math.min(380, Math.max(240, parent.width - Theme.s4 * 2))
 
         Repeater {
             model: toastModel

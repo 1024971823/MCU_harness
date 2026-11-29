@@ -12,6 +12,7 @@ Item {
     signal openLicenseRequested()
     signal openUpdateRequested()
     signal openAboutRequested()
+    signal openAiConnectRequested(string tab)
     signal openToast(string message, string level)
 
     property string activeSection: "general"
@@ -20,14 +21,53 @@ Item {
     property string draftProvider: Settings.provider || "mock"
     property string draftModel: Settings.model || ""
     property string draftBaseUrl: Settings.baseUrl || ""
+    property string draftApiFormat: Settings.apiFormat || "openai"
+    property string draftExtraHeaders: Settings.extraHeaders || ""
     property string draftApiKey: Settings.apiKey || ""
     property bool draftRememberKey: Settings.rememberKey !== undefined ? Settings.rememberKey : true
+
+    function syncDraftFromSettings() {
+        draftProvider = (Settings.provider && Settings.provider !== "unconfigured") ? Settings.provider : "deepseek"
+        draftModel = Settings.model || ""
+        draftBaseUrl = Settings.baseUrl || ""
+        draftApiFormat = Settings.apiFormat || "openai"
+        draftExtraHeaders = Settings.extraHeaders || ""
+        draftApiKey = Settings.apiKey || ""
+        draftRememberKey = Settings.rememberKey !== undefined ? Settings.rememberKey : true
+    }
+
+    Component.onCompleted: syncDraftFromSettings()
+    onVisibleChanged: if (visible) syncDraftFromSettings()
+
+    Connections {
+        target: Settings
+        function onProviderChanged() { root.draftProvider = (Settings.provider && Settings.provider !== "unconfigured") ? Settings.provider : "deepseek" }
+        function onModelChanged() { root.draftModel = Settings.model || "" }
+        function onBaseUrlChanged() { root.draftBaseUrl = Settings.baseUrl || "" }
+        function onApiFormatChanged() { root.draftApiFormat = Settings.apiFormat || "openai" }
+        function onExtraHeadersChanged() { root.draftExtraHeaders = Settings.extraHeaders || "" }
+        function onApiKeyChanged() { root.draftApiKey = Settings.apiKey || "" }
+        function onRememberKeyChanged() { root.draftRememberKey = Settings.rememberKey !== undefined ? Settings.rememberKey : true }
+    }
+
+    Connections {
+        target: Workbench
+        function onModelConfigApplied(ok, error) {
+            if (!root.visible) return
+            if (ok) {
+                root.openToast(qsTr("Model configuration applied"), "success")
+            } else {
+                root.openToast(error && error.length > 0 ? error : qsTr("Failed to apply model configuration"), "danger")
+            }
+        }
+    }
 
     readonly property var sections: [
         { id: "general",    icon: Icons.settings2, label: qsTr("General"),               hue: Theme.hueSlate },
         { id: "appearance", icon: Icons.moon,      label: qsTr("Appearance"),            hue: Theme.hueViolet },
         { id: "language",   icon: Icons.languages, label: qsTr("Language"),              hue: Theme.hueCyan },
         { id: "model",      icon: Icons.sparkles,  label: qsTr("AI Model"),              hue: Theme.accent },
+        { id: "account",    icon: Icons.user,      label: qsTr("Account"),               hue: Theme.hueIndigo },
         { id: "hardware",   icon: Icons.hardware,  label: qsTr("Hardware"),              hue: Theme.hueAmber },
         { id: "safety",     icon: Icons.shield,    label: qsTr("Safety Interlock"),      hue: Theme.hueEmerald },
         { id: "updates",    icon: Icons.download,  label: qsTr("Updates"),               hue: Theme.hueSky },
@@ -56,6 +96,50 @@ Item {
 
     function sectionVisible(secId) {
         return searchFilter.trim().length > 0 || normalizedSection() === secId
+    }
+
+    function resolvedEndpointPreview() {
+        var raw = root.draftBaseUrl.trim().replace(/\/+$/, "")
+        if (raw.length === 0) return ""
+        var fmt = (root.draftProvider === "anthropic" || root.draftProvider === "gemini")
+            ? root.draftProvider
+            : (root.draftApiFormat || "openai")
+        if (fmt === "anthropic") {
+            if (raw.endsWith("/v1/messages")) raw = raw.slice(0, -12)
+            else if (raw.endsWith("/messages")) raw = raw.slice(0, -9)
+            else if (raw.endsWith("/v1")) raw = raw.slice(0, -3)
+            raw = raw.replace(/\/+$/, "")
+            return raw + "/v1/messages"
+        }
+        if (fmt === "gemini") {
+            if (raw.endsWith("/v1beta/models")) raw = raw.slice(0, -14)
+            else if (raw.endsWith("/v1beta")) raw = raw.slice(0, -7)
+            raw = raw.replace(/\/+$/, "")
+            var mdl = root.draftModel.trim().length > 0 ? root.draftModel.trim() : "gemini-2.5-flash"
+            return raw + "/v1beta/models/" + mdl + ":streamGenerateContent"
+        }
+        if (fmt === "openai_responses") {
+            if (raw.endsWith("/responses")) raw = raw.slice(0, -10)
+            else if (raw.endsWith("/chat/completions")) raw = raw.slice(0, -17)
+            raw = raw.replace(/\/+$/, "")
+            if (!/^https?:\/\/[^/]+\/.+/.test(raw)) raw = raw + "/v1"
+            return raw + "/responses"
+        }
+        if (raw.endsWith("/chat/completions")) {
+            raw = raw.slice(0, -17).replace(/\/+$/, "")
+        }
+        return raw + "/chat/completions"
+    }
+
+    function baseUrlPlaceholder() {
+        if (root.draftProvider === "custom") {
+            if (root.draftApiFormat === "anthropic") return "https://claude-proxy.example.com"
+            if (root.draftApiFormat === "gemini") return "https://gemini-proxy.example.com"
+            return "https://api.example.com/v1"
+        }
+        if (root.draftProvider === "anthropic") return "https://api.anthropic.com"
+        if (root.draftProvider === "gemini") return "https://generativelanguage.googleapis.com"
+        return "https://api.openai.com/v1"
     }
 
     FolderDialog {
@@ -406,11 +490,12 @@ Item {
 
                                 Text {
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
                                     text: qsTr("Choose which built-in plugins appear in the right-hand plugin bar")
                                     font.family: Theme.fontSans
                                     font.pixelSize: Theme.textSm
                                     color: Theme.textSecondary
-                                    wrapMode: Text.WordWrap
+                                    wrapMode: Text.Wrap
                                 }
 
                                 Repeater {
@@ -469,13 +554,13 @@ Item {
                             }
                         }
 
-                        // 4. AI MODEL (9 providers)
+                        // 4. AI MODEL (9 preset providers + Custom Third-Party API)
                         Card {
                             visible: root.sectionVisible("model")
                             Layout.fillWidth: true
                             iconName: Icons.sparkles
                             title: qsTr("AI Model & Provider")
-                            subtitle: qsTr("Configure LLM provider routing, API credentials, and verify latency")
+                            subtitle: qsTr("Configure built-in providers or any third-party OpenAI / Anthropic / Gemini compatible API")
 
                             GridLayout {
                                 Layout.fillWidth: true
@@ -503,6 +588,9 @@ Item {
                                         TapHandler {
                                             onTapped: {
                                                 root.draftProvider = provCard.modelData.id
+                                                if (provCard.modelData.id === "anthropic") root.draftApiFormat = "anthropic"
+                                                else if (provCard.modelData.id === "gemini") root.draftApiFormat = "gemini"
+                                                else root.draftApiFormat = "openai"
                                                 if (root.draftModel.length === 0 || root.providers.some(function(p) { return p.defaultModel === root.draftModel })) {
                                                     root.draftModel = provCard.modelData.defaultModel
                                                 }
@@ -546,39 +634,239 @@ Item {
                                 }
                             }
 
-                            SettingRow {
-                                title: qsTr("Model ID")
-                                description: qsTr("Leave blank to use provider default preset")
-                                keywords: "model gpt claude deepseek qwen gemini ollama"
-                                filterText: root.searchFilter
+                            // Dedicated full-width Custom Third-Party API Card
+                            Rectangle {
+                                id: customApiCard
+                                readonly property bool selected: root.draftProvider === "custom"
 
-                                AppTextField {
-                                    Layout.preferredWidth: 260
-                                    monospace: true
-                                    placeholderText: "deepseek-chat"
-                                    text: root.draftModel
-                                    onTextEdited: root.draftModel = text
+                                Layout.fillWidth: true
+                                implicitHeight: customCardRow.implicitHeight + Theme.s3 * 2
+                                radius: Theme.radiusMd + 2
+                                color: selected ? Theme.accentSubtle : (customCardHover.hovered ? Theme.bgHover : Theme.bgElevated)
+                                border.color: selected ? Theme.accent : Theme.borderSubtle
+                                border.width: selected ? 2 : 1
+
+                                HoverHandler { id: customCardHover; cursorShape: Qt.PointingHandCursor }
+                                TapHandler {
+                                    onTapped: {
+                                        root.draftProvider = "custom"
+                                        if (root.providers.some(function(p) { return p.defaultModel === root.draftModel })) {
+                                            root.draftModel = ""
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    id: customCardRow
+                                    anchors.fill: parent
+                                    anchors.margins: Theme.s3
+                                    spacing: Theme.s3
+
+                                    IconChip {
+                                        icon: Icons.plugZap
+                                        hue: customApiCard.selected ? Theme.accent : Theme.hueCyan
+                                        size: 32
+                                        iconSize: 16
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Theme.s2
+
+                                            Text {
+                                                text: qsTr("Custom Third-Party API")
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: Theme.textBase
+                                                font.weight: Theme.weightSemiBold
+                                                color: Theme.textPrimary
+                                            }
+
+                                            Pill {
+                                                text: "Chat / Responses / Anthropic / Gemini"
+                                                hue: Theme.hueCyan
+                                                compact: true
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: qsTr("Connect OneAPI, NewAPI, LiteLLM, SiliconFlow, Groq, Together, corporate gateways, or self-hosted endpoints")
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: Theme.textSm
+                                            color: Theme.textSecondary
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+
+                                    Icon {
+                                        visible: customApiCard.selected
+                                        name: Icons.circleCheck
+                                        size: 16
+                                        color: Theme.accent
+                                    }
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                visible: root.draftProvider === "custom" || root.draftBaseUrl.trim().length > 0
+                                spacing: 0
+
+                                SettingRow {
+                                    title: qsTr("API Compatibility Protocol")
+                                    description: qsTr("Select the wire protocol implemented by your third-party endpoint")
+                                    keywords: "protocol format openai responses anthropic gemini custom api"
+                                    filterText: root.searchFilter
+
+                                    SegmentedControl {
+                                        objectName: "settingsApiFormatControl"
+                                        currentValue: root.draftApiFormat
+                                        compact: true
+                                        items: [
+                                            { value: "openai",           label: qsTr("OpenAI") },
+                                            { value: "openai_responses", label: qsTr("Responses") },
+                                            { value: "anthropic",        label: qsTr("Anthropic") },
+                                            { value: "gemini",           label: qsTr("Gemini") }
+                                        ]
+                                        onActivated: function(val) {
+                                            root.draftApiFormat = val
+                                            if (root.draftProvider !== "custom") {
+                                                var isOpenAiPreset = (root.draftProvider !== "anthropic" && root.draftProvider !== "gemini")
+                                                var matchesPreset = (val === root.draftProvider) || (isOpenAiPreset && (val === "openai" || val === "openai_responses"))
+                                                if (!matchesPreset) {
+                                                    root.draftProvider = "custom"
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
                             SettingRow {
-                                title: qsTr("Custom Base URL (Optional)")
-                                description: qsTr("Override endpoint for OpenAI-compatible proxies or local Ollama/vLLM")
-                                keywords: "base url endpoint proxy ollama vllm"
+                                title: root.draftProvider === "custom" ? qsTr("API Base URL (Required)") : qsTr("Custom Base URL (Optional)")
+                                description: root.resolvedEndpointPreview().length > 0
+                                    ? qsTr("Resolved endpoint: %1").arg(root.resolvedEndpointPreview())
+                                    : (root.draftProvider === "custom"
+                                        ? qsTr("Enter full gateway base URL, e.g. https://relay.example.com/v1")
+                                        : qsTr("Override endpoint for OpenAI-compatible proxies or local Ollama/vLLM"))
+                                keywords: "base url endpoint proxy ollama vllm custom api gateway oneapi"
                                 filterText: root.searchFilter
 
                                 AppTextField {
-                                    Layout.preferredWidth: 260
+                                    Layout.preferredWidth: 280
                                     monospace: true
-                                    placeholderText: "https://api.openai.com/v1"
+                                    clearable: true
+                                    placeholderText: root.baseUrlPlaceholder()
                                     text: root.draftBaseUrl
                                     onTextEdited: root.draftBaseUrl = text
                                 }
                             }
 
                             SettingRow {
+                                title: qsTr("Model ID")
+                                description: qsTr("Leave blank to use provider default, or fetch available models from the endpoint")
+                                keywords: "model gpt claude deepseek qwen gemini ollama custom fetch"
+                                filterText: root.searchFilter
+
+                                ColumnLayout {
+                                    spacing: Theme.s2
+
+                                    RowLayout {
+                                        spacing: Theme.s2
+
+                                        AppTextField {
+                                            Layout.preferredWidth: 210
+                                            monospace: true
+                                            placeholderText: root.draftProvider === "custom" ? "default" : "deepseek-chat"
+                                            text: root.draftModel
+                                            onTextEdited: root.draftModel = text
+                                        }
+
+                                        AppButton {
+                                            buttonSize: "sm"
+                                            variant: "secondary"
+                                            iconName: Icons.refresh
+                                            loading: !!Settings.fetchingModels
+                                            text: qsTr("Fetch")
+                                            tooltipText: qsTr("Query /models from configured endpoint")
+                                            onClicked: {
+                                                if (root.draftProvider === "custom" && root.draftBaseUrl.trim().length === 0) {
+                                                    root.openToast(qsTr("Please enter an http(s):// Base URL for Custom API"), "danger")
+                                                    return
+                                                }
+                                                Workbench.fetchProviderModels(root.draftProvider, root.draftBaseUrl, root.draftApiKey, root.draftApiFormat, root.draftExtraHeaders)
+                                            }
+                                        }
+                                    }
+
+                                    AppComboBox {
+                                        visible: !!(Settings.fetchedModels && Settings.fetchedModels.length > 0)
+                                        Layout.preferredWidth: 280
+                                        model: Settings.fetchedModels || []
+                                        onActivated: root.draftModel = currentText
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                objectName: "settingsFetchErrorBanner"
+                                visible: !!(Settings.fetchedModelsError && Settings.fetchedModelsError.length > 0)
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                implicitHeight: visible ? fetchErrRow.implicitHeight + Theme.s2 * 2 : 0
+                                radius: Theme.radiusMd + 2
+                                clip: true
+                                color: Theme.dangerSubtle
+                                border.color: Theme.alpha(Theme.danger, 0.35)
+                                border.width: 1
+
+                                RowLayout {
+                                    id: fetchErrRow
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: Theme.s3
+                                    anchors.rightMargin: Theme.s2
+                                    spacing: Theme.s2
+
+                                    Icon {
+                                        name: Icons.circleAlert
+                                        size: 14
+                                        color: Theme.danger
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: Settings.fetchedModelsError || ""
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        color: Theme.danger
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 5
+                                        elide: Text.ElideRight
+                                    }
+
+                                    IconButton {
+                                        buttonSize: 22
+                                        iconSize: 12
+                                        iconName: Icons.copy
+                                        tooltipText: qsTr("Copy")
+                                        onClicked: Utils.copyToClipboard(Settings.fetchedModelsError || "")
+                                    }
+                                }
+                            }
+
+                            SettingRow {
                                 title: qsTr("API Key")
-                                description: qsTr("Stored locally in OS keychain / 0600 config when 'Remember key' is enabled")
+                                description: root.draftProvider === "custom"
+                                    ? qsTr("Optional for keyless local relays; stored in 0600 config when 'Remember key' is enabled")
+                                    : qsTr("Stored locally in OS keychain / 0600 config when 'Remember key' is enabled")
                                 keywords: "api key token secret credentials"
                                 filterText: root.searchFilter
 
@@ -586,10 +874,10 @@ Item {
                                     spacing: Theme.s2
 
                                     AppTextField {
-                                        Layout.preferredWidth: 260
+                                        Layout.preferredWidth: 280
                                         passwordField: true
                                         monospace: true
-                                        placeholderText: "sk-..."
+                                        placeholderText: root.draftProvider === "custom" ? qsTr("sk-... (optional)") : "sk-..."
                                         text: root.draftApiKey
                                         onTextEdited: root.draftApiKey = text
                                     }
@@ -598,6 +886,104 @@ Item {
                                         text: qsTr("Remember API key securely")
                                         checked: root.draftRememberKey
                                         onToggled: root.draftRememberKey = checked
+                                    }
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                visible: root.draftProvider === "custom" || root.draftExtraHeaders.trim().length > 0
+                                spacing: 0
+
+                                SettingRow {
+                                    title: qsTr("Custom HTTP Headers (Optional)")
+                                    description: qsTr("One 'Key: Value' per line or JSON object (saved only in 0600 config when remembered)")
+                                    keywords: "headers http custom auth token referer gateway"
+                                    filterText: root.searchFilter
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 280
+                                        implicitHeight: 68
+                                        radius: Theme.radiusMd + 2
+                                        color: Theme.bgElevated
+                                        border.color: headersArea.activeFocus ? Theme.accent : Theme.border
+                                        border.width: 1
+
+                                        ScrollView {
+                                            anchors.fill: parent
+                                            anchors.margins: Theme.s2
+                                            clip: true
+
+                                            TextArea {
+                                                id: headersArea
+                                                width: parent.width
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: Theme.textSm
+                                                color: Theme.textPrimary
+                                                placeholderTextColor: Theme.textMuted
+                                                placeholderText: "X-Custom-Auth: ...\nHTTP-Referer: https://..."
+                                                selectByMouse: true
+                                                wrapMode: TextEdit.Wrap
+                                                background: Item {}
+                                                padding: 0
+                                                text: root.draftExtraHeaders
+                                                onTextChanged: {
+                                                    if (text !== root.draftExtraHeaders) {
+                                                        root.draftExtraHeaders = text
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                objectName: "settingsConnTestBanner"
+                                visible: !!(Settings.connectionTestResult && Settings.connectionTestResult.length > 0)
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                implicitHeight: visible ? connResRow.implicitHeight + Theme.s2 * 2 : 0
+                                radius: Theme.radiusMd + 2
+                                clip: true
+                                color: (Settings.connectionTestOk === true) ? Theme.successSubtle : Theme.dangerSubtle
+                                border.color: Theme.alpha((Settings.connectionTestOk === true) ? Theme.success : Theme.danger, 0.35)
+                                border.width: 1
+
+                                RowLayout {
+                                    id: connResRow
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: Theme.s3
+                                    anchors.rightMargin: Theme.s2
+                                    spacing: Theme.s2
+
+                                    Icon {
+                                        name: (Settings.connectionTestOk === true) ? Icons.circleCheck : Icons.circleAlert
+                                        size: 14
+                                        color: (Settings.connectionTestOk === true) ? Theme.success : Theme.danger
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: Settings.connectionTestResult || ""
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        color: (Settings.connectionTestOk === true) ? Theme.success : Theme.danger
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 6
+                                        elide: Text.ElideRight
+                                    }
+
+                                    IconButton {
+                                        visible: Settings.connectionTestOk !== true
+                                        buttonSize: 22
+                                        iconSize: 12
+                                        iconName: Icons.copy
+                                        tooltipText: qsTr("Copy")
+                                        onClicked: Utils.copyToClipboard(Settings.connectionTestResult || "")
                                     }
                                 }
                             }
@@ -611,13 +997,13 @@ Item {
                                     iconName: Icons.zap
                                     loading: !!Settings.testingConnection
                                     text: qsTr("Test Connection")
-                                    onClicked: Workbench.testModelConnection(root.draftProvider, root.draftModel, root.draftBaseUrl, root.draftApiKey)
-                                }
-
-                                Badge {
-                                    visible: !!(Settings.connectionTestResult && Settings.connectionTestResult.length > 0)
-                                    text: Settings.connectionTestResult || ""
-                                    variant: (Settings.connectionTestOk === true) ? "success" : "danger"
+                                    onClicked: {
+                                        if (root.draftProvider === "custom" && root.draftBaseUrl.trim().length === 0) {
+                                            root.openToast(qsTr("Please enter an http(s):// Base URL for Custom API"), "danger")
+                                            return
+                                        }
+                                        Workbench.testModelConnection(root.draftProvider, root.draftModel, root.draftBaseUrl, root.draftApiKey, root.draftApiFormat, root.draftExtraHeaders)
+                                    }
                                 }
 
                                 Item { Layout.fillWidth: true }
@@ -626,8 +1012,140 @@ Item {
                                     iconName: Icons.check
                                     text: qsTr("Apply Model Settings")
                                     onClicked: {
-                                        Workbench.applyModelConfig(root.draftProvider, root.draftModel, root.draftBaseUrl, root.draftApiKey, root.draftRememberKey)
-                                        root.openToast(qsTr("Model configuration applied"), "success")
+                                        if (root.draftProvider === "custom" && root.draftBaseUrl.trim().length === 0) {
+                                            root.openToast(qsTr("Please enter an http(s):// Base URL for Custom API"), "danger")
+                                            return
+                                        }
+                                        Workbench.applyModelConfig(root.draftProvider, root.draftModel, root.draftBaseUrl, root.draftApiKey, root.draftRememberKey, root.draftApiFormat, root.draftExtraHeaders)
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4B. WORKSPACE ACCOUNT
+                        Card {
+                            visible: root.sectionVisible("account")
+                            Layout.fillWidth: true
+                            iconName: Icons.user
+                            title: qsTr("Workspace Account")
+                            subtitle: qsTr("Manage team or cloud gateway sign-in and synchronized AI credentials")
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: accStatusRow.implicitHeight + Theme.s3 * 2
+                                radius: Theme.radiusLg
+                                color: Theme.bgElevated
+                                border.color: Theme.borderSubtle
+                                border.width: 1
+
+                                RowLayout {
+                                    id: accStatusRow
+                                    anchors.fill: parent
+                                    anchors.margins: Theme.s3
+                                    spacing: Theme.s3
+
+                                    AgentOrb {
+                                        size: 40
+                                        animated: false
+                                        icon: Icons.user
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Theme.s2
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                text: Settings.accountSignedIn
+                                                    ? Settings.accountEmail
+                                                    : qsTr("Not signed in")
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: Theme.textBase
+                                                font.weight: Theme.weightSemiBold
+                                                color: Theme.textPrimary
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Pill {
+                                                dot: true
+                                                compact: true
+                                                hue: Settings.accountSignedIn ? Theme.hueEmerald : Theme.hueSlate
+                                                text: Settings.accountSignedIn ? qsTr("Active") : qsTr("Signed Out")
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: Settings.accountSignedIn
+                                                ? qsTr("Authenticated via account gateway; access credential is protected with 0600 local permissions.")
+                                                : qsTr("Sign in with your workspace account to auto-configure gateway URL and AI access.")
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: Theme.textSm
+                                            color: Theme.textSecondary
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                }
+                            }
+
+                            KeyValueRow {
+                                visible: Settings.accountSignedIn
+                                label: qsTr("Account Email")
+                                value: Settings.accountEmail || "—"
+                            }
+
+                            KeyValueRow {
+                                visible: Settings.accountSignedIn
+                                label: qsTr("Gateway URL")
+                                value: Settings.accountGatewayUrl || "—"
+                                monospace: true
+                            }
+
+                            KeyValueRow {
+                                label: qsTr("AI Connection State")
+                                value: Workbench.llmConfigured
+                                    ? ((Workbench.provider || Settings.provider) + " · " + (Workbench.model || Settings.model || "default"))
+                                    : qsTr("Standby (Not connected)")
+                                monospace: true
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: Theme.s2
+
+                                GradientButton {
+                                    iconName: Icons.user
+                                    text: Settings.accountSignedIn ? qsTr("Switch Account") : qsTr("Sign In with Account")
+                                    onClicked: root.openAiConnectRequested("account")
+                                }
+
+                                AppButton {
+                                    variant: "secondary"
+                                    iconName: Icons.plugZap
+                                    text: qsTr("Configure API Key")
+                                    onClicked: root.activeSection = "model"
+                                }
+
+                                AppButton {
+                                    variant: "secondary"
+                                    iconName: Icons.keyRound
+                                    text: qsTr("Manage License")
+                                    onClicked: root.openLicenseRequested()
+                                }
+
+                                AppButton {
+                                    visible: Settings.accountSignedIn
+                                    variant: "danger"
+                                    text: qsTr("Sign Out")
+                                    onClicked: {
+                                        Workbench.signOutAccount()
+                                        root.openToast(qsTr("Signed out from account"), "info")
                                     }
                                 }
                             }
@@ -643,12 +1161,12 @@ Item {
                             SettingRow {
                                 title: qsTr("Default Probe Backend")
                                 description: qsTr("Preferred hardware debug probe driver when connecting")
-                                keywords: "probe jlink openocd pyocd probe-rs"
+                                keywords: "probe jlink openocd mock"
                                 filterText: root.searchFilter
 
                                 AppComboBox {
-                                    model: ["jlink", "openocd", "probe-rs", "pyocd"]
-                                    currentIndex: Math.max(0, ["jlink", "openocd", "probe-rs", "pyocd"].indexOf(Settings.probeBackend || "jlink"))
+                                    model: ["jlink", "openocd", "mock"]
+                                    currentIndex: Math.max(0, ["jlink", "openocd", "mock"].indexOf(Settings.probeBackend || "jlink"))
                                     onActivated: Settings.probeBackend = currentText
                                 }
                             }
@@ -723,11 +1241,12 @@ Item {
 
                                             Text {
                                                 Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
                                                 text: modeCard.modelData.desc
                                                 font.family: Theme.fontSans
                                                 font.pixelSize: Theme.textXs
                                                 color: Theme.textSecondary
-                                                wrapMode: Text.WordWrap
+                                                wrapMode: Text.Wrap
                                             }
                                         }
                                     }

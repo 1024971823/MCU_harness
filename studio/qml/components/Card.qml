@@ -15,7 +15,8 @@ Rectangle {
 
     implicitWidth: 320
     implicitHeight: layout.implicitHeight + cardPadding * 2
-    radius: Theme.radiusLg + 2
+    radius: Theme.radiusLg
+    clip: true
     color: fillColor
     border.color: borderColor
     border.width: 1
@@ -46,11 +47,13 @@ Rectangle {
 
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 spacing: 2
 
                 Text {
                     visible: root.title.length > 0
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     text: root.title
                     font.family: Theme.fontSans
                     font.pixelSize: Theme.textMd
@@ -62,11 +65,12 @@ Rectangle {
                 Text {
                     visible: root.subtitle.length > 0
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     text: root.subtitle
                     font.family: Theme.fontSans
                     font.pixelSize: Theme.textSm
                     color: Theme.textSecondary
-                    wrapMode: Text.WordWrap
+                    wrapMode: Text.Wrap
                 }
             }
 
@@ -79,6 +83,7 @@ Rectangle {
         ColumnLayout {
             id: bodyCol
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             spacing: Theme.s2
         }
     }

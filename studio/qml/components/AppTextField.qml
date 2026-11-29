@@ -118,10 +118,11 @@ ColumnLayout {
         id: errorLabel
         visible: root.errorText.length > 0
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         text: root.errorText
         font.family: Theme.fontSans
         font.pixelSize: Theme.textXs
         color: Theme.danger
-        wrapMode: Text.WordWrap
+        wrapMode: Text.Wrap
     }
 }

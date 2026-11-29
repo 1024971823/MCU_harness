@@ -10,8 +10,10 @@ Item {
 
     signal sendRequested(string text)
     signal openSettingsRequested(string section)
+    signal openAiConnectRequested(string tab)
 
     property alias text: inputArea.text
+    readonly property bool needsAiSetup: Workbench.engineStatus === "ready" && !Workbench.llmConfigured
 
     function focusInput() {
         inputArea.forceActiveFocus()
@@ -77,13 +79,12 @@ Item {
         }
     }
 
-    // Outer card: 1px Theme.border normally, brand gradient border on focus
+    // Outer card: 1px crisp structural hairline normally, Rhine International Orange focus ring
     Rectangle {
         id: outerCard
         anchors.fill: parent
         radius: Theme.composerRadius
-        color: inputArea.activeFocus ? "transparent" : (cardHover.hovered ? Theme.borderStrong : Theme.border)
-        gradient: inputArea.activeFocus ? focusGradient : null
+        color: inputArea.activeFocus ? Theme.accent : (cardHover.hovered ? Theme.borderStrong : Theme.border)
 
         Behavior on color {
             ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 }
@@ -91,14 +92,6 @@ Item {
 
         HoverHandler {
             id: cardHover
-        }
-
-        Gradient {
-            id: focusGradient
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: Theme.brandA }
-            GradientStop { position: 0.5; color: Theme.brandB }
-            GradientStop { position: 1.0; color: Theme.brandC }
         }
 
         Rectangle {
@@ -127,7 +120,9 @@ Item {
                     TextArea {
                         id: inputArea
                         width: inputScroll.availableWidth
-                        placeholderText: qsTr("Ask MCU Harness Agent or type / for skills (Enter to send, Shift+Enter for newline)…")
+                        placeholderText: root.needsAiSetup
+                            ? qsTr("Connect an API or sign in to chat with Agent (/status and /help work offline)…")
+                            : qsTr("Ask MCU Harness Agent or type / for skills (Enter to send, Shift+Enter for newline)…")
                         placeholderTextColor: Theme.textMuted
                         color: Theme.textPrimary
                         font.family: Theme.fontSans
@@ -208,15 +203,20 @@ Item {
                         }
                     }
 
-                    // Model pill
+                    // Model pill (switches to amber Connect AI callout when in Standby mode)
                     Pill {
                         clickable: true
-                        subtle: false
-                        icon: Icons.cpu
-                        hue: Theme.hueIndigo
-                        text: (Workbench.provider || "mock") + " · " + (Workbench.model || "mock-model")
-                        tooltipText: qsTr("Configure LLM provider & model")
-                        onClicked: root.openSettingsRequested("model")
+                        subtle: root.needsAiSetup
+                        dot: root.needsAiSetup
+                        icon: root.needsAiSetup ? Icons.plugZap : Icons.cpu
+                        hue: root.needsAiSetup ? Theme.hueAmber : Theme.hueIndigo
+                        text: root.needsAiSetup
+                            ? qsTr("Connect AI")
+                            : ((Workbench.provider || "mock") + " · " + (Workbench.model || "mock-model"))
+                        tooltipText: root.needsAiSetup
+                            ? qsTr("Connect API key or sign in to enable AI chat")
+                            : qsTr("Configure LLM provider & model")
+                        onClicked: root.needsAiSetup ? root.openAiConnectRequested("api") : root.openSettingsRequested("model")
                     }
 
                     // Thinking toggle

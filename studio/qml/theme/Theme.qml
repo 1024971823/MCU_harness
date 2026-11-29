@@ -21,62 +21,69 @@ Item {
         return Qt.rgba(c.r, c.g, c.b, a)
     }
 
-    // Surface & background tokens (Aurora)
-    readonly property color bgCanvas: isDark ? "#09090F" : "#F7F7FB"
-    readonly property color bgSidebar: isDark ? "#0C0C14" : "#F0F0F7"
-    readonly property color bgSurface: isDark ? "#111119" : "#FFFFFF"
-    readonly property color bgPanel: isDark ? "#13131C" : "#FFFFFF"
-    readonly property color bgElevated: isDark ? "#1A1A25" : "#F4F4FA"
-    readonly property color bgHover: isDark ? "#20202D" : "#ECECF5"
-    readonly property color bgActive: isDark ? "#2A2A3A" : "#E2E2EF"
-    readonly property color codeBg: isDark ? "#0B0B12" : "#F3F3F9"
-    readonly property color scrim: isDark ? "#9E04040A" : "#5C0A0A14"
+    // Surface & background tokens:
+    //   Light = Signature Rhine Lab (Warm Lab Alabaster / Dieter Rams / Braun Aerospace)
+    //   Dark  = Lone Trail (Trimounts Orbital Deep Space Control Deck)
+    readonly property color bgCanvas: isDark ? "#0D1117" : "#F4F3EE"
+    readonly property color bgSidebar: isDark ? "#11161F" : "#EAE8E1"
+    readonly property color bgSurface: isDark ? "#151C26" : "#FCFCF9"
+    readonly property color bgPanel: isDark ? "#131922" : "#F8F7F2"
+    readonly property color bgElevated: isDark ? "#1C2432" : "#EFECE4"
+    readonly property color bgHover: isDark ? "#222C3D" : "#E5E2D9"
+    readonly property color bgActive: isDark ? "#293548" : "#DCD8CC"
+    readonly property color codeBg: isDark ? "#0B0F15" : "#EEEDE7"
+    readonly property color scrim: isDark ? "#A806090F" : "#6612151C"
 
-    // Border tokens
-    readonly property color borderSubtle: isDark ? "#1E1E2A" : "#E8E8F0"
-    readonly property color border: isDark ? "#2A2A3A" : "#DCDCE8"
-    readonly property color borderStrong: isDark ? "#3A3A4E" : "#C4C4D4"
+    // Crisp structural hairline border tokens
+    readonly property color borderSubtle: isDark ? "#1F2937" : "#E2DFD6"
+    readonly property color border: isDark ? "#2A3648" : "#D2CEC2"
+    readonly property color borderStrong: isDark ? "#3B4B63" : "#B5AFA0"
 
     // Typography color tokens
-    readonly property color textPrimary: isDark ? "#ECECF4" : "#14141F"
-    readonly property color textSecondary: isDark ? "#A6A6BC" : "#4A4A5E"
-    readonly property color textMuted: isDark ? "#6E6E86" : "#77778C"
+    readonly property color textPrimary: isDark ? "#ECF1F6" : "#171B21"
+    readonly property color textSecondary: isDark ? "#9BA8B8" : "#4D5562"
+    readonly property color textMuted: isDark ? "#66758A" : "#78818F"
     readonly property color textOnAccent: "#FFFFFF"
 
-    // Brand & interactive accent tokens
-    readonly property color accent: isDark ? "#7C6CFF" : "#6D5DF6"
-    readonly property color accentHover: isDark ? "#8F82FF" : "#5B4AE8"
-    readonly property color accentPressed: isDark ? "#6A5AF0" : "#4C3CD6"
-    readonly property color accentSubtle: alpha(accent, isDark ? 0.14 : 0.10)
+    // Rhine International Orange & Orbital Teal accents
+    readonly property color accent: isDark ? "#FF6624" : "#F2541B"
+    readonly property color accentHover: isDark ? "#FF7D45" : "#D94612"
+    readonly property color accentPressed: isDark ? "#E55517" : "#BF3B0C"
+    readonly property color accentSubtle: alpha(accent, isDark ? 0.16 : 0.11)
 
-    readonly property color brandA: isDark ? "#8B5CF6" : "#7C3AED"
-    readonly property color brandB: isDark ? "#6366F1" : "#4F46E5"
-    readonly property color brandC: isDark ? "#22D3EE" : "#0891B2"
+    readonly property color brandA: isDark ? "#FF6624" : "#F2541B"
+    readonly property color brandB: isDark ? "#F59E0B" : "#EA7C1B"
+    readonly property color brandC: isDark ? "#2DD4BF" : "#0D9488"
 
-    // Identity & category hue tokens
-    readonly property color hueViolet: isDark ? "#A78BFA" : "#7C3AED"
-    readonly property color hueIndigo: isDark ? "#818CF8" : "#4F46E5"
-    readonly property color hueCyan: isDark ? "#22D3EE" : "#0891B2"
+    // Identity & category hue tokens (harmonized for Rhine Lab palette)
+    readonly property color hueViolet: isDark ? "#A78BFA" : "#6D28D9"
+    readonly property color hueIndigo: isDark ? "#60A5FA" : "#2563EB"
+    readonly property color hueCyan: isDark ? "#2DD4BF" : "#0D9488"
     readonly property color hueSky: isDark ? "#38BDF8" : "#0284C7"
     readonly property color hueEmerald: isDark ? "#34D399" : "#059669"
     readonly property color hueAmber: isDark ? "#FBBF24" : "#D97706"
-    readonly property color hueOrange: isDark ? "#FB923C" : "#EA580C"
+    readonly property color hueOrange: isDark ? "#FF6624" : "#F2541B"
     readonly property color hueRose: isDark ? "#FB7185" : "#E11D48"
     readonly property color huePink: isDark ? "#F472B6" : "#DB2777"
     readonly property color hueLime: isDark ? "#A3E635" : "#65A30D"
     readonly property color hueSlate: isDark ? "#94A3B8" : "#475569"
 
+    // Rhine Lab technical surface helpers
+    readonly property color gridLine: alpha(borderStrong, isDark ? 0.24 : 0.34)
+    readonly property color rhineOrange: accent
+    readonly property color rhineTeal: hueCyan
+
     // Semantic status & hardware risk tokens
     readonly property color success: hueEmerald
-    readonly property color successSubtle: alpha(hueEmerald, isDark ? 0.12 : 0.10)
+    readonly property color successSubtle: alpha(hueEmerald, isDark ? 0.13 : 0.10)
     readonly property color warning: hueAmber
-    readonly property color warningSubtle: alpha(hueAmber, isDark ? 0.12 : 0.10)
+    readonly property color warningSubtle: alpha(hueAmber, isDark ? 0.13 : 0.10)
     readonly property color danger: hueRose
-    readonly property color dangerSubtle: alpha(hueRose, isDark ? 0.12 : 0.10)
+    readonly property color dangerSubtle: alpha(hueRose, isDark ? 0.13 : 0.10)
     readonly property color info: hueSky
-    readonly property color infoSubtle: alpha(hueSky, isDark ? 0.12 : 0.10)
+    readonly property color infoSubtle: alpha(hueSky, isDark ? 0.13 : 0.10)
     readonly property color purple: hueViolet
-    readonly property color purpleSubtle: alpha(hueViolet, isDark ? 0.12 : 0.10)
+    readonly property color purpleSubtle: alpha(hueViolet, isDark ? 0.13 : 0.10)
 
     // Unified diff tokens
     readonly property color diffAddBg: alpha(hueEmerald, isDark ? 0.11 : 0.09)
@@ -96,17 +103,17 @@ Item {
     readonly property int s7: 28
     readonly property int s8: 32
 
-    // Radii
-    readonly property int sm: 4
-    readonly property int md: 6
-    readonly property int lg: 10
-    readonly property int xl: 14
-    readonly property int radiusSm: 4
-    readonly property int radiusMd: 6
-    readonly property int radiusLg: 10
-    readonly property int radiusXl: 14
-    readonly property int composerRadius: 18
-    readonly property int radius2xl: 20
+    // Crisp technical radii
+    readonly property int sm: 3
+    readonly property int md: 5
+    readonly property int lg: 8
+    readonly property int xl: 12
+    readonly property int radiusSm: 3
+    readonly property int radiusMd: 5
+    readonly property int radiusLg: 8
+    readonly property int radiusXl: 12
+    readonly property int composerRadius: 14
+    readonly property int radius2xl: 16
     readonly property int radiusPill: 999
 
     // Typography
@@ -132,17 +139,17 @@ Item {
     // Motion timings (ms)
     readonly property int animFast: 120
     readonly property int animNormal: 200
-    readonly property int animSlow: 320
+    readonly property int animSlow: 340
     readonly property int easingType: Easing.OutCubic
 
-    // Layout dimensions
+    // Codex Desktop-inspired uncluttered layout dimensions
     readonly property int activityBarWidth: 48
     readonly property int navRailWidth: 60
-    readonly property int topBarHeight: 48
-    readonly property int statusBarHeight: 24
+    readonly property int topBarHeight: 46
+    readonly property int statusBarHeight: 26
     readonly property int pluginBarWidth: 48
-    readonly property int threadsPanelWidth: 272
-    readonly property int pluginPanelDefaultWidth: 400
-    readonly property int chatMaxWidth: 800
+    readonly property int threadsPanelWidth: 264
+    readonly property int pluginPanelDefaultWidth: 468
+    readonly property int chatMaxWidth: 820
     readonly property int focusRingWidth: 2
 }

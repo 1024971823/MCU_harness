@@ -8,15 +8,17 @@
 |---|---|---|
 | MCU | **STM32H563**（Cortex-M33，Armv8-M Mainline） | **ARM Cortex-M 全系**（M0/M0+/M23/M3/M4/M7/M33/M55/M85），自动按 `.ioc` / 编译宏识别 STM32/GD32/AT32/RP2040/nRF52 等 |
 | 调试器 | **SEGGER J-Link** | **J-Link**（`pylink-square`）+ **OpenOCD TCL RPC**（兼容 ST-Link、CMSIS-DAP / DAPLink）+ **MockProbe** |
-| 人工调试 IDE | **Ozone** | Ozone 给人看，Harness 给 AI 用，两者非侵入共存 |
-| 主机 | Arch Linux | Linux 跨发行版通用（CMake / Ninja / Make + GCC / OpenOCD / J-Link） |
+| 人工调试 IDE | **Ozone** | Ozone 给人看，Harness / MCU Harness Studio 给 AI 与工程师联调使用，两者非侵入共存 |
+| 主机 / 桌面端 | Arch Linux | Linux 跨发行版通用（`.deb` / `AppImage`），并配有 Windows MSVC + Inno Setup 发布 CI（CMake / Ninja / Make + GCC / OpenOCD / J-Link / Qt 6） |
 
 ## 2. 调试后端选型
 
-| 方案 | 适合做什么 | 计划 |
+| 方案 | 适合做什么 | 当前实现状态 |
 |---|---|---|
-| **pylink-square**（Python 封装 SEGGER JLinkARM.dll / libjlinkarm.so） | 读写内存、暂停/恢复、读核心寄存器、**内置 RTT 读写** | **Phase 1 主力**：`inspect_peripheral`、`read_debug_log`(RTT) |
-| **JLinkGDBServerCLExe + arm-none-eabi-gdb + pygdbmi** | 源码级调试：断点、调用栈、局部变量、符号解析 | **Phase 2** 引入，用于 `diagnose_crash` 的源码定位与会话管理 |
+| **pylink-square**（调用 `libjlinkarm.so` / `JLinkARM.dll`） | 读写内存、暂停/恢复、读核心寄存器、烧录、**内置 RTT 读写** | **已落地**：`JLinkProbe` 负责免复位附着、AHB-AP 免停机读、`JLINKARM_Go` 与实时 RTT |
+| **OpenOCD TCL RPC** | 兼容 ST-Link、CMSIS-DAP / DAPLink 与多厂商目标板 | **已落地**：`OpenOCDProbe` 支持内存、内核寄存器与烧录校验 |
+| **纯 Python ELF/DWARF + `addr2line`** | `.symtab` 解析、DWARF v2~v5 Live Watch、`diagnose_crash` 源码行号还原 | **已落地**（`JLinkGDBServerCLExe + pygdbmi` 仅在需要源码级断点时可选扩展） |
+| **MockProbe + MockLlmProvider** | 无硬件故障注入、离线 UI/单元测试与流式 `--mock-llm` 演示 | **已落地**：支持离线单元测试与 Studio 桌面端零硬件体验 |
 | Ozone | 人工图形化调试 | 不由 AI 控制；AI 给出 `file:line`，人在 Ozone 中复核 |
 
 架构上抽象出统一的 `DebugProbe` 接口（read_memory / halt / resume / read_core_regs / rtt_read ...），
@@ -32,16 +34,16 @@
 * 若开启了 `TZEN`，调试器访问权限与当前安全状态相关，读安全别名可能失败。
 * `inspect_peripheral` 需要支持选择别名，并在访问失败时给出明确提示，而不是返回一个错误的 0。
 
-## 4. Cortex-M33 死机诊断要点（Phase 2）
+## 4. Cortex-M 全系死机诊断要点（已落地）
 
-与 Cortex-M3/M4 相比需要额外处理：
+[`cortex_m.py`](../src/mcu_harness/crash/cortex_m.py) 已全面支持 **Armv6-M（M0/M0+）、Armv7-M（M3/M4/M7）与 Armv8-M（M23/M33/M55/M85）** 死机自动尸检，针对 M33 额外处理：
 
 * **SFSR / SFAR**（SecureFault，0xE000EDE4 / 0xE000EDE8）
 * **CFSR.UFSR.STKOF**：栈溢出（MSPLIM / PSPLIM 栈限制寄存器触发），M33 上非常常见
 * **EXC_RETURN** 新位域：`S`（安全状态）、`DCRS`、`FType`（是否带 FPU 扩展栈帧）、`Mode`、`SPSEL`、`ES`
-* 栈帧选择：MSP_S / PSP_S / MSP_NS / PSP_NS 四个栈指针
+* 栈帧选择：MSP_S / PSP_S / MSP_NS / PSP_NS 四个栈指针与 `.elf` / `addr2line` 行号还原
 
-## 5. 安全护栏（HITL）的 H5 特有项
+## 5. 不可绕过安全护栏（HITL `SafetyGuard` + `HarnessInterlock`，已落地）
 
 STM32H5 用 **Product State** 取代了 F4 的 RDP Level：
 
@@ -51,31 +53,37 @@ STM32H5 用 **Product State** 取代了 F4 的 RDP Level：
 | Provisioning / iROT-Provisioned / TZ-Closed / Closed | 调试受限，回退需要 Debug Authentication |
 | **Locked** | **不可逆**，芯片永久锁死调试 |
 
-策略（初版）：
+当前实现策略（在工具 Schema 中物理移除 `confirm` 参数，由宿主 [`HarnessInterlock`](../src/mcu_harness/agent/interlock.py) 与 [`SafetyGuard`](../src/mcu_harness/safety/guard.py) 强制执行）：
 
 | 操作 | 策略 |
 |---|---|
-| 写 FLASH 选项字节寄存器（Product State、TZEN、Boot 地址、写保护等） | **默认硬拒绝**（不只是 HITL 确认），需要在配置文件中显式开启 |
-| Mass Erase / 烧录 | HITL 人工确认 |
-| 写电源、时钟、PWM/电机相关外设寄存器 | HITL 人工确认 |
-| 读内存、读寄存器、RTT | 自动放行 |
+| 写 STM32 Option Bytes / `Product State` / RDP 防砖区间 | **默认硬拒绝**（不调用人工确认弹窗，直接拦截） |
+| Mass Erase / `flash_firmware` / `run_hil_tests` | **每次强制 HITL 人工确认**（禁用“本会话允许”缓存，附带 CMSIS-SVD 位域解码预览） |
+| 写普通外设控制寄存器 / 工作区文件写入 | 生成 **SVD 位域变更预览** 或 **Unified Diff 预览**，交由 TUI 或 Studio 审批弹窗确认 |
+| 读内存、读寄存器、DWARF Live Watch、RTOS 透视、RTT / UART 日志 | 自动放行（0 审批摩擦）并记入审计轨迹 |
 
-## 6. 主机软件依赖（Arch Linux）
+## 6. 主机软件与构建依赖
 
 ```bash
-# 交叉工具链
-sudo pacman -S arm-none-eabi-gcc arm-none-eabi-newlib arm-none-eabi-gdb
-# J-Link 软件包（含 libjlinkarm.so、JLinkGDBServerCLExe、udev 规则）
-#   SEGGER 官网下载 .tgz，或 AUR: jlink-software-and-documentation
-# Python 依赖（后续步骤按需安装）
-pip install fastmcp pylink-square cmsis-svd
+# 交叉工具链（以 Linux 为例）
+sudo apt install gcc-arm-none-eabi gdb-multiarch cmake ninja-build   # Debian/Ubuntu
+# 或 sudo pacman -S arm-none-eabi-gcc arm-none-eabi-newlib arm-none-eabi-gdb cmake ninja
+
+# 桌面端 GUI 构建依赖（MCU Harness Studio v2）
+# Qt 6 (>= 6.8，推荐 6.11，含 Quick / QuickControls2 / Svg / Network / LinguistTools / Test) + C++20 编译器
+
+# J-Link / OpenOCD 软件包（按实际调试器选装）
+#   SEGGER J-Link（含 libjlinkarm.so、JLinkGDBServerCLExe、udev 规则）或 OpenOCD
+
+# Python 依赖（Agent 核心引擎仅用标准库；pylink-square / fastmcp / pyserial 按需安装）
+pip install -e .
 ```
 
-SVD 文件来源：ST 官网 STM32H5 SVD 包，或 STM32H5xx_DFP（Keil Pack），或 cmsis-svd-data 仓库。
+SVD 文件来源：ST 官网 STM32H5 SVD 包、`STM32H5xx_DFP` 或 `cmsis-svd-data` 仓库（解析层 [`mcu_harness.svd`](../src/mcu_harness/svd/parser.py) 已内置纯 Python 实现，无需额外 `cmsis-svd` 第三方包）。
 
-## 7. 已确认的项目上下文
+## 7. 已确认的项目上下文与落地状态
 
-- [x] 固件工程形式：**Makefile 工程**（后续需让 `build_firmware` 同时兼容 `make` 与 `CMake`）
-- [x] 当前固件 TrustZone（TZEN）：**未启用**（Phase 1 按单地址空间 `0x4xxx_xxxx` 处理即可，暂不涉及安全别名切换）
-- [x] 主机上 J-Link 软件版本与路径：`SEGGER J-Link V9.46`，`JLinkGDBServerCLExe` 和 `arm-none-eabi-gcc` 位于 `~/.local/bin/`（系统 Python 已自带 `pygdbmi 0.11.0.0`）
-- [x] 日志通道：**SEGGER RTT** 为主
+- [x] 固件工程支持：**CMake（Ninja/Make）与传统 Makefile** 双引擎构建及零 `bear` 生成 `compile_commands.json`
+- [x] TrustZone（TZEN）与安全策略：支持 STM32H5 单地址空间及 Option Bytes / `Product State` 硬拒绝防砖护栏
+- [x] 调试器兼容：`SEGGER J-Link V9.46`（非侵入读写 + RTT）与 `OpenOCD` / `MockProbe` 多后端切换
+- [x] 日志与遥测通道：**SEGGER RTT + POSIX/pyserial 串口 UART** 双模非阻塞环形日志，已统一接入终端 TUI 与 **MCU Harness Studio v2** `Serial Console` 插件

@@ -13,8 +13,11 @@ AppDialog {
     property string selectedDir: (Workbench.target && Workbench.target.projectDir) ? Workbench.target.projectDir : ""
     property string draftProvider: Settings.provider || "deepseek"
     property string draftModel: Settings.model || "deepseek-chat"
+    property string draftBaseUrl: Settings.baseUrl || ""
+    property string draftApiFormat: Settings.apiFormat || "openai"
     property string draftApiKey: Settings.apiKey || ""
     property string draftMode: Workbench.interlockMode || "interactive"
+    property bool customUrlMissing: false
 
     dialogWidth: 720
     iconName: Icons.sparkles
@@ -93,10 +96,10 @@ AppDialog {
 
     Divider { Layout.fillWidth: true }
 
-    // Step Content Container (fixed clean height ~ 280px)
+    // Step Content Container (accommodates optional Custom API URL & Protocol fields)
     Item {
         Layout.fillWidth: true
-        Layout.preferredHeight: 280
+        Layout.preferredHeight: 332
 
         // STEP 1: Welcome, Theme, Language
         ColumnLayout {
@@ -219,11 +222,11 @@ AppDialog {
             Item { Layout.fillHeight: true }
         }
 
-        // STEP 3: AI Model + Offline Mock Skip
+        // STEP 3: AI Model + Custom API + Offline Mock Skip
         ColumnLayout {
             visible: root.stepIndex === 2
             anchors.fill: parent
-            spacing: Theme.s3
+            spacing: Theme.s2 + 2
 
             RowLayout {
                 Layout.fillWidth: true
@@ -236,9 +239,15 @@ AppDialog {
                     Text { text: qsTr("Provider"); font.family: Theme.fontSans; font.pixelSize: Theme.textSm; color: Theme.textSecondary }
                     AppComboBox {
                         Layout.fillWidth: true
-                        model: ["deepseek", "openai", "qwen", "openrouter", "anthropic", "gemini", "ollama", "vllm", "mock"]
-                        currentIndex: Math.max(0, ["deepseek", "openai", "qwen", "openrouter", "anthropic", "gemini", "ollama", "vllm", "mock"].indexOf(root.draftProvider))
-                        onActivated: root.draftProvider = currentText
+                        model: ["deepseek", "openai", "qwen", "openrouter", "anthropic", "gemini", "ollama", "vllm", "custom", "mock"]
+                        currentIndex: Math.max(0, ["deepseek", "openai", "qwen", "openrouter", "anthropic", "gemini", "ollama", "vllm", "custom", "mock"].indexOf(root.draftProvider))
+                        onActivated: {
+                            root.draftProvider = currentText
+                            root.customUrlMissing = false
+                            if (currentText === "custom" && root.draftModel === "deepseek-chat") {
+                                root.draftModel = ""
+                            }
+                        }
                     }
                 }
 
@@ -250,9 +259,61 @@ AppDialog {
                     AppTextField {
                         Layout.fillWidth: true
                         monospace: true
-                        placeholderText: "deepseek-chat"
+                        placeholderText: root.draftProvider === "custom" ? "default" : "deepseek-chat"
                         text: root.draftModel
                         onTextEdited: root.draftModel = text
+                    }
+                }
+            }
+
+            RowLayout {
+                visible: root.draftProvider === "custom"
+                Layout.fillWidth: true
+                spacing: Theme.s3
+
+                Text {
+                    text: qsTr("Protocol")
+                    font.family: Theme.fontSans
+                    font.pixelSize: Theme.textSm
+                    color: Theme.textSecondary
+                }
+
+                SegmentedControl {
+                    Layout.fillWidth: true
+                    compact: true
+                    currentValue: root.draftApiFormat
+                    items: [
+                        { value: "openai",           label: qsTr("OpenAI") },
+                        { value: "openai_responses", label: qsTr("Responses") },
+                        { value: "anthropic",        label: qsTr("Anthropic") },
+                        { value: "gemini",           label: qsTr("Gemini") }
+                    ]
+                    onActivated: function(val) { root.draftApiFormat = val }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.s1
+                Text {
+                    text: root.draftProvider === "custom" ? qsTr("API Base URL (Required)") : qsTr("Base URL (Optional)")
+                    font.family: Theme.fontSans
+                    font.pixelSize: Theme.textSm
+                    color: Theme.textSecondary
+                }
+                AppTextField {
+                    Layout.fillWidth: true
+                    monospace: true
+                    placeholderText: root.draftProvider === "custom" && root.draftApiFormat === "anthropic"
+                        ? "https://claude-proxy.example.com"
+                        : (root.draftProvider === "custom" && root.draftApiFormat === "gemini"
+                            ? "https://gemini-proxy.example.com"
+                            : "https://api.example.com/v1")
+                    text: root.draftBaseUrl
+                    errorText: root.customUrlMissing ? qsTr("Please enter an http(s):// Base URL for Custom API") : ""
+                    onTextEdited: {
+                        root.draftBaseUrl = text
+                        if (text.trim().length > 0) root.customUrlMissing = false
                     }
                 }
             }
@@ -265,7 +326,7 @@ AppDialog {
                     Layout.fillWidth: true
                     passwordField: true
                     monospace: true
-                    placeholderText: "sk-..."
+                    placeholderText: root.draftProvider === "custom" ? qsTr("sk-... (optional)") : "sk-..."
                     text: root.draftApiKey
                     onTextEdited: root.draftApiKey = text
                 }
@@ -281,8 +342,16 @@ AppDialog {
                     iconName: Icons.zap
                     loading: !!Settings.testingConnection
                     text: qsTr("Test Connection")
-                    onClicked: Workbench.testModelConnection(root.draftProvider, root.draftModel, "", root.draftApiKey)
+                    onClicked: {
+                        if (root.draftProvider === "custom" && root.draftBaseUrl.trim().length === 0) {
+                            root.customUrlMissing = true
+                            return
+                        }
+                        Workbench.testModelConnection(root.draftProvider, root.draftModel, root.draftBaseUrl, root.draftApiKey, root.draftApiFormat)
+                    }
                 }
+
+                Item { Layout.fillWidth: true }
 
                 AppButton {
                     buttonSize: "sm"
@@ -292,8 +361,50 @@ AppDialog {
                     onClicked: {
                         root.draftProvider = "mock"
                         root.draftModel = "mock-model"
+                        root.draftBaseUrl = ""
                         root.draftApiKey = ""
+                        root.customUrlMissing = false
                         root.stepIndex = 3
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: !!(Settings.connectionTestResult && Settings.connectionTestResult.length > 0)
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                implicitHeight: visible ? wizConnRow.implicitHeight + Theme.s2 * 2 : 0
+                radius: Theme.radiusMd + 2
+                clip: true
+                color: (Settings.connectionTestOk === true) ? Theme.successSubtle : Theme.dangerSubtle
+                border.color: Theme.alpha((Settings.connectionTestOk === true) ? Theme.success : Theme.danger, 0.35)
+                border.width: 1
+
+                RowLayout {
+                    id: wizConnRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Theme.s2 + 2
+                    anchors.rightMargin: Theme.s2 + 2
+                    spacing: Theme.s2
+
+                    Icon {
+                        name: (Settings.connectionTestOk === true) ? Icons.circleCheck : Icons.circleAlert
+                        size: 14
+                        color: (Settings.connectionTestOk === true) ? Theme.success : Theme.danger
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: Settings.connectionTestResult || ""
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.textXs
+                        color: (Settings.connectionTestOk === true) ? Theme.success : Theme.danger
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
                     }
                 }
             }
@@ -372,12 +483,16 @@ AppDialog {
             text: root.stepIndex < 3 ? qsTr("Next") : qsTr("Finish Setup")
             onClicked: {
                 if (root.stepIndex < 3) {
+                    if (root.stepIndex === 2 && root.draftProvider === "custom" && root.draftBaseUrl.trim().length === 0) {
+                        root.customUrlMissing = true
+                        return
+                    }
                     root.stepIndex++
                 } else {
                     if (root.selectedDir.trim().length > 0) {
                         Workbench.openProject(root.selectedDir)
                     }
-                    Workbench.applyModelConfig(root.draftProvider, root.draftModel, "", root.draftApiKey, true)
+                    Workbench.applyModelConfig(root.draftProvider, root.draftModel, root.draftBaseUrl, root.draftApiKey, true, root.draftApiFormat)
                     Workbench.setInterlockMode(root.draftMode)
                     Settings.firstRunCompleted = true
                     root.completed()

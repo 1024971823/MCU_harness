@@ -347,58 +347,106 @@ Item {
                                             }
                                         }
 
-                                        // Mini Sparkline Canvas for numeric values
-                                        Canvas {
-                                            id: sparkCanvas
+                                        // Rhine Lab Oscilloscope Waveform Viewport
+                                        Rectangle {
                                             visible: !watchCard.hasError && watchCard.samples.length > 0
-                                            Layout.preferredWidth: root.compact ? 92 : 164
-                                            Layout.preferredHeight: 34
-                                            onPaint: {
-                                                var ctx = getContext("2d")
-                                                ctx.clearRect(0, 0, width, height)
-                                                var pts = watchCard.samples
-                                                if (!pts || pts.length === 0) return
+                                            Layout.preferredWidth: root.compact ? 116 : 196
+                                            Layout.preferredHeight: 54
+                                            radius: Theme.radiusMd
+                                            color: Theme.codeBg
+                                            border.color: Theme.borderSubtle
+                                            border.width: 1
 
-                                                var pad = 4
-                                                var w = width - pad * 2
-                                                var h = height - pad * 2
-                                                var minV = pts[0]
-                                                var maxV = pts[0]
-                                                for (var i = 1; i < pts.length; ++i) {
-                                                    if (pts[i] < minV) minV = pts[i]
-                                                    if (pts[i] > maxV) maxV = pts[i]
-                                                }
-                                                var span = maxV - minV
+                                            Canvas {
+                                                id: sparkCanvas
+                                                anchors.fill: parent
+                                                anchors.margins: 2
+                                                Component.onCompleted: requestPaint()
+                                                onWidthChanged: requestPaint()
+                                                onHeightChanged: requestPaint()
 
-                                                // Subtle baseline gradient fill when >1 point
-                                                ctx.lineWidth = 1.8
-                                                ctx.strokeStyle = Theme.hueCyan.toString()
-                                                ctx.beginPath()
+                                                onPaint: {
+                                                    if (width <= 0 || height <= 0) return
+                                                    var ctx = getContext("2d")
+                                                    ctx.clearRect(0, 0, width, height)
+                                                    var pts = watchCard.samples
+                                                    if (!pts || pts.length === 0) return
 
-                                                if (pts.length === 1) {
-                                                    var midY = pad + h / 2
-                                                    ctx.moveTo(pad, midY)
-                                                    ctx.lineTo(pad + w, midY)
-                                                    ctx.stroke()
-                                                } else {
-                                                    for (var j = 0; j < pts.length; ++j) {
-                                                        var px = pad + (j / (pts.length - 1)) * w
-                                                        var norm = span > 0 ? (pts[j] - minV) / span : 0.5
-                                                        var py = pad + h - norm * h
-                                                        if (j === 0) ctx.moveTo(px, py)
-                                                        else ctx.lineTo(px, py)
+                                                    var padX = 5
+                                                    var padY = 6
+                                                    var w = width - padX * 2
+                                                    var h = height - padY * 2
+
+                                                    // Subtle graticule grid
+                                                    ctx.strokeStyle = Theme.alpha(Theme.borderStrong, Theme.isDark ? 0.25 : 0.35).toString()
+                                                    ctx.lineWidth = 0.8
+                                                    for (var gy = 0; gy <= 2; ++gy) {
+                                                        var ly = padY + (gy / 2) * h
+                                                        ctx.beginPath()
+                                                        ctx.moveTo(padX, ly)
+                                                        ctx.lineTo(padX + w, ly)
+                                                        ctx.stroke()
+                                                    }
+                                                    for (var gx = 1; gx < 4; ++gx) {
+                                                        var lx = padX + (gx / 4) * w
+                                                        ctx.beginPath()
+                                                        ctx.moveTo(lx, padY)
+                                                        ctx.lineTo(lx, padY + h)
+                                                        ctx.stroke()
+                                                    }
+
+                                                    var minV = pts[0]
+                                                    var maxV = pts[0]
+                                                    for (var i = 1; i < pts.length; ++i) {
+                                                        if (pts[i] < minV) minV = pts[i]
+                                                        if (pts[i] > maxV) maxV = pts[i]
+                                                    }
+                                                    var span = maxV - minV
+
+                                                    // Area fill beneath waveform
+                                                    if (pts.length > 1) {
+                                                        ctx.fillStyle = Theme.alpha(Theme.hueCyan, 0.16).toString()
+                                                        ctx.beginPath()
+                                                        ctx.moveTo(padX, padY + h)
+                                                        for (var f = 0; f < pts.length; ++f) {
+                                                            var fx = padX + (f / (pts.length - 1)) * w
+                                                            var fnorm = span > 0 ? (pts[f] - minV) / span : 0.5
+                                                            var fy = padY + h - fnorm * h
+                                                            ctx.lineTo(fx, fy)
+                                                        }
+                                                        ctx.lineTo(padX + w, padY + h)
+                                                        ctx.closePath()
+                                                        ctx.fill()
+                                                    }
+
+                                                    // Crisp signal trace
+                                                    ctx.lineWidth = 1.8
+                                                    ctx.lineJoin = "round"
+                                                    ctx.strokeStyle = Theme.hueCyan.toString()
+                                                    ctx.beginPath()
+                                                    if (pts.length === 1) {
+                                                        var midY = padY + h / 2
+                                                        ctx.moveTo(padX, midY)
+                                                        ctx.lineTo(padX + w, midY)
+                                                    } else {
+                                                        for (var j = 0; j < pts.length; ++j) {
+                                                            var px = padX + (j / (pts.length - 1)) * w
+                                                            var norm = span > 0 ? (pts[j] - minV) / span : 0.5
+                                                            var py = padY + h - norm * h
+                                                            if (j === 0) ctx.moveTo(px, py)
+                                                            else ctx.lineTo(px, py)
+                                                        }
                                                     }
                                                     ctx.stroke()
-                                                }
 
-                                                // Draw latest sample dot
-                                                var lastX = pad + w
-                                                var lastNorm = span > 0 ? (pts[pts.length - 1] - minV) / span : 0.5
-                                                var lastY = pts.length === 1 ? (pad + h / 2) : (pad + h - lastNorm * h)
-                                                ctx.fillStyle = Theme.hueCyan.toString()
-                                                ctx.beginPath()
-                                                ctx.arc(lastX, lastY, 2.5, 0, Math.PI * 2)
-                                                ctx.fill()
+                                                    // Latest live sample node
+                                                    var lastNorm = span > 0 ? (pts[pts.length - 1] - minV) / span : 0.5
+                                                    var lastY = pts.length === 1 ? (padY + h / 2) : (padY + h - lastNorm * h)
+                                                    ctx.fillStyle = Theme.accent.toString()
+                                                    ctx.beginPath()
+                                                    ctx.arc(padX + w, lastY, 2.6, 0, Math.PI * 2)
+                                                    ctx.fill()
+                                                }
                                             }
                                         }
                                     }

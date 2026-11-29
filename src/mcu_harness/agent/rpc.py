@@ -33,8 +33,23 @@ from mcu_harness.agent.interlock import (
     ApprovalRequest,
     HarnessInterlock,
 )
-from mcu_harness.agent.llm import LlmError, LlmProvider, create_provider
-from mcu_harness.agent.runtime import AgentRuntime, HarnessEvent, list_sessions, load_session
+from mcu_harness.agent.llm import (
+    VALID_API_FORMATS,
+    LlmError,
+    LlmProvider,
+    UnconfiguredLlmProvider,
+    _normalize_extra_headers,
+    create_provider,
+    list_provider_models,
+)
+from mcu_harness.agent.runtime import (
+    AgentRuntime,
+    HarnessEvent,
+    delete_session,
+    list_sessions,
+    load_session,
+    update_session_meta,
+)
 from mcu_harness.agent.tui import _build_demo_mock_provider
 from mcu_harness.log.uart_collector import list_serial_ports
 
@@ -43,7 +58,7 @@ _MAX_DIAGNOSTIC_ATTACHMENT_BYTES = 20 * 1024 * 1024
 _RE_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"sk-[A-Za-z0-9_\-]{12,}"), "***REDACTED***"),
     (re.compile(r"AIza[0-9A-Za-z_\-]{20,}"), "***REDACTED***"),
-    (re.compile(r'(?i)("?api_key"?\s*[=:]\s*)(["\']?)([^"\'\n,}]+)'), r"\1\2***REDACTED***"),
+    (re.compile(r'(?i)("?(?:api_key|x-api-key|x-goog-api-key|x-auth-token|api-key)"?\s*[=:]\s*)(["\']?)([^"\'\n,}]+)'), r"\1\2***REDACTED***"),
     (re.compile(r'(?i)(Authorization"?\s*:\s*"?Bearer\s+)[^\s"]+'), r"\1***REDACTED***"),
 )
 
@@ -101,6 +116,8 @@ def _write_user_agent_config(
     model: str | None = None,
     base_url: str | None = None,
     api_key: str | None = None,
+    api_format: str | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> Path:
     """将 `[agent]` 配置写入 TOML 文件并强制设置 `0o600` 权限。"""
     resolved = target_path.expanduser().resolve()
@@ -112,11 +129,19 @@ def _write_user_agent_config(
         ("model", model),
         ("base_url", base_url),
         ("api_key", api_key),
+        ("api_format", api_format),
     ):
         if val is not None:
             sval = str(val).strip()
             if sval:
                 lines.append(f'{key} = "{_toml_escape(sval)}"')
+
+    clean_headers = _normalize_extra_headers(extra_headers) if extra_headers else {}
+    if clean_headers:
+        lines.append("")
+        lines.append("[agent.extra_headers]")
+        for hk, hv in clean_headers.items():
+            lines.append(f'"{_toml_escape(hk)}" = "{_toml_escape(hv)}"')
 
     content = "\n".join(lines) + "\n"
     fd = os.open(str(resolved), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -204,6 +229,8 @@ class RpcBridge:
         snap["watch_exprs"] = watch_exprs
         snap["turn_running"] = turn_running
         snap["pending_approvals_count"] = pending_count
+        snap["llm_configured"] = bool(getattr(self.runtime.provider, "configured", True))
+        snap["llm_error"] = str(getattr(self.runtime.provider, "reason", ""))
         return snap
 
     def _list_pending_approvals(self) -> list[dict[str, Any]]:
@@ -234,6 +261,7 @@ class RpcBridge:
             "set_mode": self._rpc_set_mode,
             "chat": self._rpc_chat,
             "cancel": self._rpc_cancel,
+            "abort": self._rpc_cancel,
             "logs_since": self._rpc_logs_since,
             "list_serial_ports": self._rpc_list_serial_ports,
             "resolve_approval": self._rpc_resolve_approval,
@@ -243,6 +271,8 @@ class RpcBridge:
             "probe": self._rpc_probe,
             "configure": self._rpc_configure,
             "test_llm": self._rpc_test_llm,
+            "test_connection": self._rpc_test_llm,
+            "list_models": self._rpc_list_models,
             "export_diagnostics": self._rpc_export_diagnostics,
             "sessions": self._rpc_sessions,
             "shutdown": self._rpc_shutdown,
@@ -288,6 +318,10 @@ class RpcBridge:
             "session_id": self.runtime.session_id,
             "provider": self.runtime.provider.provider_name,
             "model": self.runtime.provider.model,
+            "api_format": getattr(self.runtime.provider, "api_format", "openai"),
+            "base_url": getattr(self.runtime.provider, "base_url", ""),
+            "llm_configured": bool(getattr(self.runtime.provider, "configured", True)),
+            "llm_error": str(getattr(self.runtime.provider, "reason", "")),
             "interlock_mode": self.runtime.interlock.mode,
             "playbooks": [spec.to_dict() for spec in PLAYBOOKS.values()],
             "watch_exprs": watch_exprs,
@@ -372,10 +406,32 @@ class RpcBridge:
                 if self._turn_thread is threading.current_thread():
                     self._turn_thread = None
 
+    def _self_heal_turn_state_locked(self) -> None:
+        if self._turn_running and (self._turn_thread is None or not self._turn_thread.is_alive()):
+            self._turn_running = False
+            self._turn_thread = None
+
+    def _cancel_and_wait_turn(self, timeout_s: float = 2.0) -> bool:
+        with self._state_lock:
+            self._self_heal_turn_state_locked()
+            if not self._turn_running:
+                return True
+            turn_thread = self._turn_thread
+
+        self._rpc_cancel({})
+        cur = threading.current_thread()
+        if turn_thread is not None and turn_thread is not cur and turn_thread.is_alive():
+            turn_thread.join(timeout=timeout_s)
+
+        with self._state_lock:
+            self._self_heal_turn_state_locked()
+            return not self._turn_running
+
     def _rpc_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         del params
         self.runtime.request_cancel()
         with self._state_lock:
+            self._self_heal_turn_state_locked()
             turn_running = self._turn_running
             pending_items = list(self._pending_approvals.values())
             self._pending_approvals.clear()
@@ -697,6 +753,12 @@ class RpcBridge:
 
     def _rpc_configure(self, params: dict[str, Any]) -> dict[str, Any]:
         with self._state_lock:
+            self._self_heal_turn_state_locked()
+            busy = self._turn_running
+        if busy and bool(params.get("cancel_active", False)):
+            self._cancel_and_wait_turn(timeout_s=2.0)
+        with self._state_lock:
+            self._self_heal_turn_state_locked()
             if self._turn_running:
                 raise RpcError("Cannot configure while a chat turn is running")
 
@@ -719,29 +781,57 @@ class RpcBridge:
             new_mode = norm_mode
 
         mock_llm = params.get("mock_llm")
+        clear_llm = bool(params.get("clear_llm", False))
         provider_arg = params.get("provider")
         model_arg = params.get("model")
         base_url_arg = params.get("base_url")
         api_key_arg = params.get("api_key")
+        api_format_arg = params.get("api_format")
+        has_extra_headers_param = "extra_headers" in params and params.get("extra_headers") is not None
+        extra_headers_arg = params.get("extra_headers")
 
+        if has_extra_headers_param and extra_headers_arg in ("", {}):
+            os.environ.pop("MCU_AGENT_EXTRA_HEADERS", None)
+
+        use_mock = (mock_llm is True) or (
+            provider_arg is not None and str(provider_arg).strip().lower() == "mock"
+        )
         new_provider: LlmProvider | None = None
-        if mock_llm is True:
+        if clear_llm:
+            new_provider = UnconfiguredLlmProvider(
+                provider_name="unconfigured",
+                reason="Signed out; connect an API key or sign in to continue.",
+            )
+        elif use_mock:
             new_provider = _build_demo_mock_provider(model=str(model_arg).strip() if model_arg else None)
         elif (
             mock_llm is False
-            or any(val is not None for val in (provider_arg, model_arg, base_url_arg, api_key_arg))
+            or any(
+                val is not None
+                for val in (provider_arg, model_arg, base_url_arg, api_key_arg, api_format_arg)
+            )
+            or has_extra_headers_param
         ):
+            eff_key = str(api_key_arg).strip() if api_key_arg else None
+            cur_prov_name = str(getattr(self.runtime.provider, "provider_name", "") or "").lower()
+            req_prov_name = str(provider_arg).strip().lower() if provider_arg else cur_prov_name
+            if not eff_key and req_prov_name == cur_prov_name:
+                prev_key = getattr(self.runtime.provider, "api_key", None)
+                if isinstance(prev_key, str) and prev_key.strip():
+                    eff_key = prev_key.strip()
             new_provider = create_provider(
                 str(provider_arg).strip() if provider_arg else None,
                 model=str(model_arg).strip() if model_arg else None,
-                api_key=str(api_key_arg).strip() if api_key_arg else None,
+                api_key=eff_key,
                 base_url=str(base_url_arg).strip() if base_url_arg else None,
+                api_format=str(api_format_arg).strip() if api_format_arg else None,
+                extra_headers=extra_headers_arg if has_extra_headers_param else None,
                 project_dir=target_project_dir,
             )
 
         save_cfg = bool(params.get("save_user_config", False))
         saved_path: Path | None = None
-        if save_cfg:
+        if save_cfg and not clear_llm:
             raw_cfg_path = params.get("config_path")
             cfg_target = (
                 Path(str(raw_cfg_path))
@@ -749,33 +839,46 @@ class RpcBridge:
                 else Path.home() / ".config" / "mcu-harness" / "agent.toml"
             )
             eff_provider_obj = new_provider or self.runtime.provider
-            eff_provider_name = (
-                str(provider_arg).strip()
-                if provider_arg
-                else eff_provider_obj.provider_name
-            )
-            eff_model_name = (
-                str(model_arg).strip()
-                if model_arg
-                else eff_provider_obj.model
-            )
-            eff_base_url = (
-                str(base_url_arg).strip()
-                if base_url_arg
-                else getattr(eff_provider_obj, "base_url", None)
-            )
-            eff_api_key = (
-                str(api_key_arg).strip()
-                if api_key_arg
-                else getattr(eff_provider_obj, "api_key", None)
-            )
-            saved_path = _write_user_agent_config(
-                cfg_target,
-                provider=eff_provider_name,
-                model=eff_model_name,
-                base_url=eff_base_url,
-                api_key=eff_api_key,
-            )
+            if getattr(eff_provider_obj, "configured", True):
+                eff_provider_name = (
+                    str(provider_arg).strip()
+                    if provider_arg
+                    else eff_provider_obj.provider_name
+                )
+                eff_model_name = (
+                    str(model_arg).strip()
+                    if model_arg
+                    else eff_provider_obj.model
+                )
+                eff_base_url = (
+                    str(base_url_arg).strip()
+                    if base_url_arg
+                    else getattr(eff_provider_obj, "base_url", None)
+                )
+                eff_api_key = (
+                    str(api_key_arg).strip()
+                    if api_key_arg
+                    else getattr(eff_provider_obj, "api_key", None)
+                )
+                eff_api_format = (
+                    str(api_format_arg).strip()
+                    if api_format_arg
+                    else getattr(eff_provider_obj, "api_format", None)
+                )
+                eff_extra_headers = (
+                    _normalize_extra_headers(extra_headers_arg)
+                    if has_extra_headers_param
+                    else getattr(eff_provider_obj, "extra_headers", None)
+                )
+                saved_path = _write_user_agent_config(
+                    cfg_target,
+                    provider=eff_provider_name,
+                    model=eff_model_name,
+                    base_url=eff_base_url,
+                    api_key=eff_api_key,
+                    api_format=eff_api_format,
+                    extra_headers=eff_extra_headers,
+                )
 
         if target_project_dir != self.runtime.project_dir:
             self.runtime.project_dir = target_project_dir
@@ -790,6 +893,10 @@ class RpcBridge:
             "project_dir": self.runtime.project_dir,
             "provider": self.runtime.provider.provider_name,
             "model": self.runtime.provider.model,
+            "api_format": getattr(self.runtime.provider, "api_format", "openai"),
+            "base_url": getattr(self.runtime.provider, "base_url", ""),
+            "llm_configured": bool(getattr(self.runtime.provider, "configured", True)),
+            "llm_error": str(getattr(self.runtime.provider, "reason", "")),
             "interlock_mode": self.runtime.interlock.mode,
         }
         if saved_path is not None:
@@ -804,8 +911,13 @@ class RpcBridge:
             model_arg = params.get("model")
             base_url_arg = params.get("base_url")
             api_key_arg = params.get("api_key")
+            api_format_arg = params.get("api_format")
+            extra_headers_arg = params.get("extra_headers")
 
-            if mock_llm:
+            use_mock = mock_llm or (
+                provider_arg is not None and str(provider_arg).strip().lower() == "mock"
+            )
+            if use_mock:
                 tmp_provider: LlmProvider = _build_demo_mock_provider(
                     model=str(model_arg).strip() if model_arg else None
                 )
@@ -815,6 +927,8 @@ class RpcBridge:
                     model=str(model_arg).strip() if model_arg else None,
                     api_key=str(api_key_arg).strip() if api_key_arg else None,
                     base_url=str(base_url_arg).strip() if base_url_arg else None,
+                    api_format=str(api_format_arg).strip() if api_format_arg else None,
+                    extra_headers=extra_headers_arg,
                     project_dir=self.runtime.project_dir,
                 )
 
@@ -829,6 +943,7 @@ class RpcBridge:
                 "ok": True,
                 "latency_ms": latency_ms,
                 "provider": tmp_provider.provider_name,
+                "api_format": getattr(tmp_provider, "api_format", "openai"),
                 "model": tmp_provider.model,
                 "reply": (resp.text or "")[:80],
             }
@@ -838,6 +953,33 @@ class RpcBridge:
                 "ok": False,
                 "error": str(exc),
                 "latency_ms": latency_ms,
+            }
+
+    def _rpc_list_models(self, params: dict[str, Any]) -> dict[str, Any]:
+        try:
+            provider_arg = params.get("provider")
+            base_url_arg = params.get("base_url")
+            api_key_arg = params.get("api_key")
+            api_format_arg = params.get("api_format")
+            extra_headers_arg = params.get("extra_headers")
+            models = list_provider_models(
+                str(provider_arg).strip() if provider_arg else None,
+                api_key=str(api_key_arg).strip() if api_key_arg else None,
+                base_url=str(base_url_arg).strip() if base_url_arg else None,
+                api_format=str(api_format_arg).strip() if api_format_arg else None,
+                extra_headers=extra_headers_arg,
+                project_dir=self.runtime.project_dir,
+            )
+            return {
+                "ok": True,
+                "models": models,
+                "count": len(models),
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "models": [],
+                "error": str(exc),
             }
 
     def _rpc_export_diagnostics(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -932,6 +1074,12 @@ class RpcBridge:
 
         if action == "load":
             with self._state_lock:
+                self._self_heal_turn_state_locked()
+                busy = self._turn_running
+            if busy and bool(params.get("cancel_active", False)):
+                self._cancel_and_wait_turn(timeout_s=2.0)
+            with self._state_lock:
+                self._self_heal_turn_state_locked()
                 if self._turn_running:
                     raise RpcError("Cannot switch session while a chat turn is running")
             session_id = str(params.get("session_id") or "").strip()
@@ -950,6 +1098,12 @@ class RpcBridge:
 
         if action == "new":
             with self._state_lock:
+                self._self_heal_turn_state_locked()
+                busy = self._turn_running
+            if busy and bool(params.get("cancel_active", False)):
+                self._cancel_and_wait_turn(timeout_s=2.0)
+            with self._state_lock:
+                self._self_heal_turn_state_locked()
                 if self._turn_running:
                     raise RpcError("Cannot create new session while a chat turn is running")
             custom_id = str(params.get("session_id") or "").strip()
@@ -962,7 +1116,52 @@ class RpcBridge:
                 "message_count": 0,
             }
 
-        raise RpcError(f"Unknown sessions action {action!r} (expected list/load/new)")
+        if action in ("update_meta", "mark", "archive"):
+            session_id = str(params.get("session_id") or "").strip()
+            if not session_id:
+                raise RpcError(f"Missing 'session_id' for sessions {action}")
+            updated = update_session_meta(
+                self.runtime.project_dir,
+                session_id,
+                archived=bool(params["archived"]) if "archived" in params and params["archived"] is not None else None,
+                pinned=bool(params["pinned"]) if "pinned" in params and params["pinned"] is not None else None,
+                title=str(params["title"]) if "title" in params and params["title"] is not None else None,
+                tags=list(params["tags"]) if "tags" in params and isinstance(params["tags"], list) else None,
+            )
+            return {
+                "action": action,
+                "session_id": session_id,
+                "meta": updated,
+                "current_session_id": self.runtime.session_id,
+                "sessions": list_sessions(self.runtime.project_dir),
+            }
+
+        if action == "delete":
+            session_id = str(params.get("session_id") or "").strip()
+            if not session_id:
+                raise RpcError("Missing 'session_id' for sessions delete")
+            if session_id == self.runtime.session_id:
+                with self._state_lock:
+                    self._self_heal_turn_state_locked()
+                    busy = self._turn_running
+                if busy and bool(params.get("cancel_active", False)):
+                    self._cancel_and_wait_turn(timeout_s=2.0)
+                with self._state_lock:
+                    self._self_heal_turn_state_locked()
+                    if self._turn_running:
+                        raise RpcError("Cannot delete active session while a chat turn is running")
+                self.runtime.session_id = f"sess-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+                self.runtime.messages = []
+            deleted = delete_session(self.runtime.project_dir, session_id)
+            return {
+                "action": "delete",
+                "session_id": session_id,
+                "deleted": deleted,
+                "current_session_id": self.runtime.session_id,
+                "sessions": list_sessions(self.runtime.project_dir),
+            }
+
+        raise RpcError(f"Unknown sessions action {action!r} (expected list/load/new/update_meta/mark/archive/delete)")
 
     def _rpc_shutdown(self, params: dict[str, Any]) -> dict[str, Any]:
         del params
@@ -1047,6 +1246,10 @@ def serve_stdio(
                     "project_dir": bridge.runtime.project_dir,
                     "provider": bridge.runtime.provider.provider_name,
                     "model": bridge.runtime.provider.model,
+                    "api_format": getattr(bridge.runtime.provider, "api_format", "openai"),
+                    "base_url": getattr(bridge.runtime.provider, "base_url", ""),
+                    "llm_configured": bool(getattr(bridge.runtime.provider, "configured", True)),
+                    "llm_error": str(getattr(bridge.runtime.provider, "reason", "")),
                     "interlock_mode": bridge.runtime.interlock.mode,
                 },
             }
@@ -1090,11 +1293,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         default=None,
-        help="LLM Provider (openai/deepseek/qwen/openrouter/ollama/vllm/anthropic/gemini/mock)",
+        help="LLM Provider (openai/deepseek/qwen/openrouter/ollama/vllm/anthropic/gemini/custom/mock)",
     )
     parser.add_argument("--model", default=None, help="指定模型名称")
     parser.add_argument("--base-url", default=None, help="自定义 API Base URL")
-    parser.add_argument("--api-key", default=None, help="自定义 API Key")
+    parser.add_argument("--api-key", default=None, help="自定义 API Key（无鉴权本地端点可留空）")
+    parser.add_argument(
+        "--api-format",
+        choices=list(VALID_API_FORMATS),
+        default=None,
+        help="custom Provider 兼容协议格式（openai/openai_responses/anthropic/gemini）",
+    )
+    parser.add_argument(
+        "--header",
+        action="append",
+        default=None,
+        help="自定义 HTTP 请求头 KEY:VALUE（可重复指定）",
+    )
     parser.add_argument(
         "--mode",
         choices=list(VALID_INTERLOCK_MODES),
@@ -1117,17 +1332,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         provider: LlmProvider = _build_demo_mock_provider(model=args.model)
     else:
         try:
+            cli_headers = _normalize_extra_headers("\n".join(args.header)) if args.header else None
             provider = create_provider(
                 args.provider,
                 model=args.model,
                 api_key=args.api_key,
                 base_url=args.base_url,
+                api_format=args.api_format,
+                extra_headers=cli_headers,
                 project_dir=project_dir,
             )
         except LlmError as exc:
-            sys.stderr.write(f"LLM configuration error: {exc}\n")
+            sys.stderr.write(f"[rpc] Standby mode (AI model not configured yet): {exc}\n")
             sys.stderr.flush()
-            return 1
+            provider = UnconfiguredLlmProvider(
+                provider_name=args.provider or "unconfigured",
+                model=args.model or "",
+                reason=str(exc),
+                base_url=args.base_url or "",
+                api_format=args.api_format or "openai",
+            )
 
     interlock = HarnessInterlock(mode=args.mode)
     runtime = AgentRuntime(

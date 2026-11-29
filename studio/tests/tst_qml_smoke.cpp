@@ -11,7 +11,9 @@
 #include <QDir>
 #include <QFile>
 #include <QMetaObject>
+#include <QPoint>
 #include <QQmlApplicationEngine>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStringList>
@@ -94,8 +96,13 @@ void TestQmlSmoke::testLoadMainAndCycleAllStates() {
 
     const QStringList states = {
         QStringLiteral("agent-empty"),
+        QStringLiteral("ai-unconfigured"),
+        QStringLiteral("ai-connect-dialog"),
         QStringLiteral("agent-conversation"),
         QStringLiteral("agent-streaming"),
+        QStringLiteral("telemetry-stacks"),
+        QStringLiteral("telemetry-tasks"),
+        QStringLiteral("telemetry-flow"),
         QStringLiteral("plugin-probe"),
         QStringLiteral("plugin-watch"),
         QStringLiteral("plugin-rtos"),
@@ -121,6 +128,85 @@ void TestQmlSmoke::testLoadMainAndCycleAllStates() {
         QMetaObject::invokeMethod(driverObj, "gotoState", Q_ARG(QVariant, st));
         QTest::qWait(20);
     }
+
+    // Exercise interactive API format switching on AiConnectDialog without breaking QML bindings
+    QObject *aiDlg = root->property("aiConnectDialog").value<QObject *>();
+    QVERIFY2(aiDlg != nullptr, "aiConnectDialog alias not found in Main.qml");
+    settings.setProvider(QStringLiteral("custom"));
+    settings.setApiFormat(QStringLiteral("openai"));
+    QMetaObject::invokeMethod(aiDlg, "openWithTab", Q_ARG(QVariant, QStringLiteral("api")), Q_ARG(QVariant, QString()));
+    QTest::qWait(50);
+
+    QQuickItem *fmtCtrl = aiDlg->findChild<QQuickItem *>(QStringLiteral("customApiFormatControl"));
+    QVERIFY2(fmtCtrl != nullptr, "customApiFormatControl not found inside AiConnectDialog");
+    QVERIFY(fmtCtrl->isVisible());
+    QVERIFY(fmtCtrl->width() > 90.0);
+
+    const QPointF respPt = fmtCtrl->mapToScene(QPointF(fmtCtrl->width() * 0.375, fmtCtrl->height() * 0.5));
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, respPt.toPoint());
+    QTest::qWait(30);
+    QCOMPARE(aiDlg->property("draftApiFormat").toString(), QStringLiteral("openai_responses"));
+    QCOMPARE(fmtCtrl->property("currentValue").toString(), QStringLiteral("openai_responses"));
+
+    const QPointF anthPt = fmtCtrl->mapToScene(QPointF(fmtCtrl->width() * 0.625, fmtCtrl->height() * 0.5));
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, anthPt.toPoint());
+    QTest::qWait(30);
+    QCOMPARE(aiDlg->property("draftApiFormat").toString(), QStringLiteral("anthropic"));
+    QCOMPARE(fmtCtrl->property("currentValue").toString(), QStringLiteral("anthropic"));
+
+    const QPointF gemPt = fmtCtrl->mapToScene(QPointF(fmtCtrl->width() * 0.875, fmtCtrl->height() * 0.5));
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, gemPt.toPoint());
+    QTest::qWait(30);
+    QCOMPARE(aiDlg->property("draftApiFormat").toString(), QStringLiteral("gemini"));
+    QCOMPARE(fmtCtrl->property("currentValue").toString(), QStringLiteral("gemini"));
+
+    // Programmatic change of draftApiFormat / reopen must still update SegmentedControl (binding preserved)
+    aiDlg->setProperty("draftApiFormat", QStringLiteral("openai"));
+    QTest::qWait(20);
+    QCOMPARE(fmtCtrl->property("currentValue").toString(), QStringLiteral("openai"));
+    QMetaObject::invokeMethod(aiDlg, "close");
+    QTest::qWait(20);
+
+    // Regression: long unbroken HTTP/JSON/Chinese errors must wrap cleanly without pushing Settings or Dialog UI off-screen
+    const QString longErr = QStringLiteral(
+        "https://very-long-unbroken-proxy.example.com/v1/responses: HTTP 404 Not Found - "
+        "{\"error\":{\"message\":\"本站已停用/v1/chat/completions请改用/v1/responses接口格式错误请检查Endpoint配置与Model参数_"
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}");
+    const QString longFetchErr = QStringLiteral(
+        "https://very-long-unbroken-proxy.example.com/v1/models: HTTP 502 Bad Gateway - "
+        "upstream_timeout_without_spaces_12345678901234567890123456789012345678901234567890");
+    settings.setConnectionTestResult(false, longErr);
+    settings.setFetchedModelsResult({}, longFetchErr);
+
+    QMetaObject::invokeMethod(driverObj, "gotoState", Q_ARG(QVariant, QStringLiteral("settings-model")));
+    QTest::qWait(40);
+    QObject *settingsPgObj = root->property("settingsPage").value<QObject *>();
+    QVERIFY2(settingsPgObj != nullptr, "settingsPage alias not found in Main.qml");
+    QQuickItem *settingsConnBanner = settingsPgObj->findChild<QQuickItem *>(QStringLiteral("settingsConnTestBanner"));
+    QQuickItem *settingsFetchBanner = settingsPgObj->findChild<QQuickItem *>(QStringLiteral("settingsFetchErrorBanner"));
+    QVERIFY2(settingsConnBanner != nullptr && settingsConnBanner->isVisible(), "settingsConnTestBanner not visible");
+    QVERIFY2(settingsFetchBanner != nullptr && settingsFetchBanner->isVisible(), "settingsFetchErrorBanner not visible");
+    QVERIFY2(settingsConnBanner->width() <= win->width() && settingsConnBanner->width() > 300.0,
+             qPrintable(QStringLiteral("settingsConnBanner overflowed width=%1").arg(settingsConnBanner->width())));
+    QVERIFY2(settingsConnBanner->height() > 36.0,
+             qPrintable(QStringLiteral("settingsConnBanner failed to wrap height=%1").arg(settingsConnBanner->height())));
+    QVERIFY2(settingsFetchBanner->width() <= win->width() && settingsFetchBanner->height() > 36.0,
+             qPrintable(QStringLiteral("settingsFetchBanner invalid geometry w=%1 h=%2")
+                            .arg(settingsFetchBanner->width())
+                            .arg(settingsFetchBanner->height())));
+
+    QMetaObject::invokeMethod(aiDlg, "openWithTab", Q_ARG(QVariant, QStringLiteral("api")), Q_ARG(QVariant, QString()));
+    QTest::qWait(40);
+    QQuickItem *dlgConnBanner = aiDlg->findChild<QQuickItem *>(QStringLiteral("dialogConnTestBanner"));
+    QVERIFY2(dlgConnBanner != nullptr && dlgConnBanner->isVisible(), "dialogConnTestBanner not visible");
+    QVERIFY2(dlgConnBanner->width() <= 660.0 && dlgConnBanner->height() > 36.0,
+             qPrintable(QStringLiteral("dlgConnBanner invalid geometry w=%1 h=%2")
+                            .arg(dlgConnBanner->width())
+                            .arg(dlgConnBanner->height())));
+    QMetaObject::invokeMethod(aiDlg, "close");
+    settings.setConnectionTestResult(true, QString());
+    settings.setFetchedModelsResult({}, QString());
+    QTest::qWait(20);
 
     // Exercise dark & light toggle
     settings.setTheme(QStringLiteral("light"));

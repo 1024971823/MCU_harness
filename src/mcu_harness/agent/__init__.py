@@ -25,6 +25,7 @@ from .llm import (
     LlmResponse,
     MockLlmProvider,
     OpenAICompatProvider,
+    OpenAIResponsesProvider,
     ToolCall,
     create_provider,
 )
@@ -58,6 +59,7 @@ __all__ = [
     "META_COMMANDS",
     "MockLlmProvider",
     "OpenAICompatProvider",
+    "OpenAIResponsesProvider",
     "PLAYBOOKS",
     "PlaybookSpec",
     "RpcBridge",

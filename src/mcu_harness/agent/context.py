@@ -81,6 +81,11 @@ def build_hardware_status_card(
     except Exception as exc:
         probe_state["error"] = str(exc)
 
+    if not probe_state.get("connected") and not probe_state.get("error"):
+        last_err = getattr(probe_manager, "last_error", None)
+        if last_err:
+            probe_state["error"] = str(last_err)
+
     rtt_st = rtt_collector.status()
     uart_st = uart_collector.status()
     recent_audits = [entry.to_dict() for entry in safety_guard.recent_audit(limit=3)]

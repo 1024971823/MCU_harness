@@ -13,6 +13,49 @@ Item {
     readonly property var rtosObj: Workbench.rtos || ({})
     readonly property bool hasRtos: !!(rtosObj.rtos && rtosObj.rtos.length > 0 && !rtosObj.error)
 
+    property int _rtosRev: 0
+
+    // Hidden proxy to aggregate stack utilization for graphical charts safely under ComponentBehavior: Bound
+    Item {
+        visible: false
+        Repeater {
+            id: tasksProxy
+            model: Workbench.rtosTasksModel
+            onCountChanged: root._rtosRev++
+            delegate: Item {
+                required property string name
+                required property real stackUsedPeakPct
+            }
+        }
+    }
+
+    Connections {
+        target: Workbench.rtosTasksModel
+        function onDataChanged() { root._rtosRev++ }
+        function onModelReset() { root._rtosRev++ }
+        function onRowsInserted() { root._rtosRev++ }
+        function onRowsRemoved() { root._rtosRev++ }
+    }
+
+    readonly property var stackSummary: {
+        var rev = root._rtosRev
+        void(rev)
+        var peak = 0
+        var items = []
+        for (var i = 0; i < tasksProxy.count; ++i) {
+            var it = tasksProxy.itemAt(i)
+            if (!it) continue
+            var pct = Number(it["stackUsedPeakPct"] || 0)
+            if (pct > peak) peak = pct
+            items.push({
+                label: String(it["name"] || ""),
+                pct: pct,
+                detail: pct.toFixed(1) + "%"
+            })
+        }
+        return ({ peak: peak, items: items })
+    }
+
     ScrollView {
         id: scroll
         anchors.fill: parent
@@ -124,6 +167,52 @@ Item {
                         icon: Icons.listChecks
                         hue: Theme.hueSlate
                         text: qsTr("Tasks: %1").arg(taskRep.count)
+                    }
+                }
+
+                // Graphical Stack Utilization Telemetry Card (OrbitalGauge + Multi-Task Bar Chart)
+                Rectangle {
+                    visible: root.stackSummary.items.length > 0
+                    Layout.fillWidth: true
+                    implicitHeight: rtosVisualCol.implicitHeight + Theme.s4 * 2
+                    radius: Theme.radiusXl
+                    color: Theme.bgSurface
+                    border.color: Theme.borderSubtle
+                    border.width: 1
+
+                    ColumnLayout {
+                        id: rtosVisualCol
+                        anchors.fill: parent
+                        anchors.margins: Theme.s4
+                        spacing: Theme.s3
+
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: root.compact ? 1 : 2
+                            columnSpacing: Theme.s4
+                            rowSpacing: Theme.s3
+
+                            OrbitalGauge {
+                                Layout.alignment: root.compact ? Qt.AlignHCenter : (Qt.AlignHCenter | Qt.AlignVCenter)
+                                size: root.compact ? 94 : 106
+                                value: root.stackSummary.peak
+                                accentColor: root.stackSummary.peak >= 85
+                                    ? Theme.hueRose
+                                    : (root.stackSummary.peak >= 70 ? Theme.hueAmber : Theme.hueEmerald)
+                                valueText: root.stackSummary.peak.toFixed(0) + "%"
+                                subText: "PEAK"
+                                label: qsTr("Peak Stack Pressure")
+                            }
+
+                            TelemetryBarChart {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                title: qsTr("TASK STACK HIGH-WATERMARKS")
+                                items: root.stackSummary.items
+                                warnThreshold: 70
+                                dangerThreshold: 85
+                            }
+                        }
                     }
                 }
 

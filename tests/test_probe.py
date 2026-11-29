@@ -266,3 +266,179 @@ def test_probe_manager_clean_state_on_connect_failure_and_device_switch(monkeypa
         JLinkProbe(speed="fast")
     with pytest.raises(ProbeError, match="interface"):
         JLinkProbe(interface="UART")
+
+
+def test_jlink_probe_ctypes_fallback_without_pylink(monkeypatch, tmp_path):
+    """验证缺少 pylink-square 时自动回退到 libjlinkarm.so ctypes 适配器及低 VTarget 诊断。"""
+    import builtins
+    import ctypes
+
+    real_import = builtins.__import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "pylink":
+            raise ImportError("No module named 'pylink'")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    monkeypatch.setattr("mcu_harness.probe.jlink._discover_jlink_dll", lambda _=None: "/opt/SEGGER/JLink_V946/libjlinkarm.so")
+
+    class _FnWrap:
+        def __init__(self, fn):
+            self._fn = fn
+            self.argtypes = None
+            self.restype = None
+
+        def __call__(self, *args):
+            return self._fn(*args)
+
+    class FakeCDLL:
+        def __init__(self, path):
+            self.path = path
+            self.calls = []
+            self.opened = False
+            self.connected = False
+            self.halted = False
+            self.connect_rc = 0
+            self.vtarget_mv = 3300
+            self._wrappers = {}
+
+        def __getattribute__(self, name):
+            val = object.__getattribute__(self, name)
+            if name.startswith("JLINK") and callable(val):
+                wrappers = object.__getattribute__(self, "_wrappers")
+                if name not in wrappers:
+                    wrappers[name] = _FnWrap(val)
+                return wrappers[name]
+            return val
+
+        def JLINKARM_OpenEx(self, log_cb, err_cb):
+            self.calls.append("OpenEx")
+            self.opened = True
+            return None
+
+        def JLINKARM_TIF_Select(self, tif):
+            self.calls.append(("TIF_Select", tif))
+            return 0
+
+        def JLINKARM_ExecCommand(self, cmd, err_buf, buf_len):
+            self.calls.append(("ExecCommand", cmd.decode("utf-8")))
+            return 0
+
+        def JLINKARM_SetSpeed(self, khz):
+            self.calls.append(("SetSpeed", khz))
+
+        def JLINKARM_Connect(self):
+            self.calls.append("Connect")
+            if self.connect_rc < 0:
+                return self.connect_rc
+            self.connected = True
+            return 0
+
+        def JLINKARM_GetHWStatus(self, stat_ptr):
+            obj = stat_ptr._obj
+            obj.VTarget = self.vtarget_mv
+            return 0
+
+        def JLINKARM_GetSN(self):
+            return 60271234
+
+        def JLINKARM_GetSpeed(self):
+            return 4000
+
+        def JLINKARM_GetId(self):
+            return 0x6BA02477
+
+        def JLINKARM_Core2CoreName(self, core_id, buf, buf_len):
+            data = b"Cortex-M33"
+            ctypes.memmove(buf, data, len(data) + 1)
+
+        def JLINKARM_IsOpen(self):
+            return 1 if self.opened else 0
+
+        def JLINKARM_IsConnected(self):
+            return 1 if self.connected else 0
+
+        def JLINKARM_IsHalted(self):
+            return 1 if self.halted else 0
+
+        def JLINKARM_ReadMemU32(self, addr, count, buf, status):
+            self.calls.append(("ReadMemU32", addr, count))
+            for i in range(count):
+                buf[i] = 0xAABB0000 + i
+            return count
+
+        def JLINKARM_WriteU32(self, addr, val):
+            self.calls.append(("WriteU32", addr, val))
+            return 0
+
+        def JLINKARM_Halt(self):
+            self.calls.append("Halt")
+            self.halted = True
+            return 0
+
+        def JLINKARM_Go(self):
+            self.calls.append("Go")
+            self.halted = False
+
+        def JLINKARM_Close(self):
+            self.calls.append("Close")
+            self.opened = False
+            self.connected = False
+
+    fake_dll = FakeCDLL("/opt/SEGGER/JLink_V946/libjlinkarm.so")
+    monkeypatch.setattr(ctypes, "CDLL", lambda path: fake_dll)
+
+    with JLinkProbe(device="STM32H563ZI", interface="SWD") as probe:
+        info = probe.info()
+        assert info.connected is True
+        assert info.serial_no == "60271234"
+        assert info.core_id == "0x6BA02477"
+        assert info.core_name == "Cortex-M33"
+        assert probe.read_u32(0x20000000, 1) == [0xAABB0000]
+        probe.write_u32(0x20000004, [0x12345678])
+        assert probe.halt() is True
+        assert probe.resume() is True
+
+    assert "Go" in fake_dll.calls
+    assert ("ExecCommand", "Device = STM32H563ZI") in fake_dll.calls
+
+    # 模拟 VTarget=0V（目标板未上电）时的明确错误诊断
+    fake_dll.connect_rc = -1
+    fake_dll.vtarget_mv = 0
+    with pytest.raises(ProbeError, match=r"VTarget=0\.00V"):
+        JLinkProbe(device="STM32H563ZI").connect()
+
+
+def test_probe_manager_persists_last_error_into_status_card(monkeypatch, tmp_path):
+    from mcu_harness.agent.context import build_hardware_status_card
+    from mcu_harness.log import RttLogCollector, UartLogCollector
+    from mcu_harness.probe import MockProbe
+    from mcu_harness.safety import SafetyGuard
+
+    mgr = ProbeManager()
+    rtt = RttLogCollector(mgr)
+    uart = UartLogCollector()
+    guard = SafetyGuard()
+
+    class FailingProbe(MockProbe):
+        def connect(self):
+            raise ProbeError("J-Link connect failed: VTarget=0.00V")
+
+    monkeypatch.setattr(mgr, "_create_probe", lambda cfg: FailingProbe(device=str(cfg["device"])))
+    with pytest.raises(ProbeError, match="VTarget=0.00V"):
+        mgr.connect(backend="jlink", device="STM32H563ZI")
+
+    assert mgr.last_error == "J-Link connect failed: VTarget=0.00V"
+    _, tel = build_hardware_status_card(
+        str(tmp_path),
+        probe_manager=mgr,
+        rtt_collector=rtt,
+        uart_collector=uart,
+        safety_guard=guard,
+    )
+    assert tel["probe"]["connected"] is False
+    assert "VTarget=0.00V" in tel["probe"]["error"]
+
+    mgr.disconnect()
+    assert mgr.last_error is None

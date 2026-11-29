@@ -68,7 +68,13 @@ class ProbeManager:
         self._lock = threading.RLock()
         self._probe: DebugProbe | None = None
         self._config: dict[str, str | int | None] = {}
+        self._last_error: str | None = None
         self._disconnect_hooks: list[Callable[[], None]] = []
+
+    @property
+    def last_error(self) -> str | None:
+        with self._lock:
+            return self._last_error
 
     def add_disconnect_hook(self, hook: Callable[[], None]) -> None:
         """注册断开连接前的回调（例如先停掉后台 RTT 采集线程）。"""
@@ -122,6 +128,7 @@ class ProbeManager:
             hooks = list(self._disconnect_hooks) if old_probe is not None else []
             self._probe = probe
             self._config = {}
+            self._last_error = None
         if old_probe is not None:
             self._cleanup_outside_lock(old_probe, hooks)
 
@@ -181,17 +188,19 @@ class ProbeManager:
             candidate = self._create_probe(desired)
             try:
                 info = candidate.connect()
-            except Exception:
+            except Exception as exc:
                 try:
                     candidate.close()
                 except Exception:
                     pass
                 self._probe = None
                 self._config = {}
+                self._last_error = str(exc)
                 raise
 
             self._probe = candidate
             self._config = desired
+            self._last_error = None
             return info
 
     def disconnect(self) -> None:
@@ -200,6 +209,7 @@ class ProbeManager:
             hooks = list(self._disconnect_hooks) if old_probe is not None else []
             self._probe = None
             self._config = {}
+            self._last_error = None
         if old_probe is not None:
             self._cleanup_outside_lock(old_probe, hooks)
 

@@ -759,10 +759,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         description="MCU Harness 独立第三方嵌入式 Agent 终端交互界面",
     )
     parser.add_argument("project_dir", nargs="?", default=".", help="目标嵌入式工程根目录（默认当前目录）")
-    parser.add_argument("--provider", default=None, help="LLM Provider (openai/deepseek/qwen/openrouter/ollama/vllm/anthropic/gemini/mock)")
+    parser.add_argument("--provider", default=None, help="LLM Provider (openai/deepseek/qwen/openrouter/ollama/vllm/anthropic/gemini/custom/mock)")
     parser.add_argument("--model", default=None, help="指定模型名称")
     parser.add_argument("--base-url", default=None, help="自定义 API Base URL")
     parser.add_argument("--api-key", default=None, help="自定义 API Key")
+    parser.add_argument("--api-format", choices=["openai", "anthropic", "gemini"], default=None, help="custom Provider 兼容协议格式（openai/anthropic/gemini）")
+    parser.add_argument("--header", action="append", default=None, help="自定义 HTTP 请求头 KEY:VALUE（可重复指定）")
     parser.add_argument(
         "--mode",
         choices=["interactive", "auto_safe", "read_only"],
@@ -809,11 +811,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         provider: LlmProvider = _build_demo_mock_provider(model=args.model)
     else:
         try:
+            extra_headers_text = "\n".join(args.header) if args.header else None
             provider = create_provider(
                 args.provider,
                 model=args.model,
                 api_key=args.api_key,
                 base_url=args.base_url,
+                api_format=args.api_format,
+                extra_headers=extra_headers_text,
                 project_dir=project_dir,
             )
         except LlmError as exc:

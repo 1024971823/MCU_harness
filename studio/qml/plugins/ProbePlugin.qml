@@ -14,7 +14,28 @@ Item {
     readonly property var probeObj: Workbench.probe || ({})
 
     property bool statusCardExpanded: true
-    property string selectedBackend: probeObj.backend || Settings.probeBackend || "jlink"
+    property bool _deviceEdited: false
+    property string selectedBackend: {
+        var b = probeObj.backend || Settings.probeBackend || "jlink"
+        return (b === "jlink" || b === "openocd" || b === "mock") ? b : "jlink"
+    }
+
+    Connections {
+        target: Workbench
+        function onTelemetryChanged() {
+            if (!root._deviceEdited && !deviceField.inputField.activeFocus) {
+                var nextDev = root.probeObj.device || root.targetObj.device || "STM32H563ZI"
+                if (deviceField.text !== nextDev) {
+                    deviceField.text = nextDev
+                }
+            }
+        }
+        function onProbeActionFinished(action, ok, message) {
+            if (action === "connect" || action === "disconnect" || !ok) {
+                root.toastRequested(message, ok ? (action === "connect" ? "success" : "info") : "error")
+            }
+        }
+    }
 
     readonly property string probeStateLabel: {
         if (!probeObj.connected) return qsTr("Disconnected")
@@ -116,6 +137,45 @@ Item {
                     }
                 }
 
+                // Graphical Telemetry & Hardware Signal Chain Overview
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: visualRow.implicitHeight + Theme.s4 * 2
+                    radius: Theme.radiusXl
+                    color: Theme.bgSurface
+                    border.color: root.probeObj.connected ? Theme.alpha(root.probeStateHue, 0.45) : Theme.borderSubtle
+                    border.width: 1
+
+                    RowLayout {
+                        id: visualRow
+                        anchors.fill: parent
+                        anchors.margins: Theme.s4
+                        spacing: Theme.s4
+
+                        OrbitalGauge {
+                            size: root.compact ? 88 : 104
+                            value: !root.probeObj.connected ? 0 : (root.probeObj.halted ? 60 : 100)
+                            accentColor: root.probeObj.connected ? root.probeStateHue : Theme.textMuted
+                            valueText: !root.probeObj.connected ? "OFF" : (root.probeObj.halted ? "HALT" : "RUN")
+                            subText: root.probeObj.connected ? (root.probeObj.interfaceName || root.probeObj["interface"] || "SWD") : "IDLE"
+                            label: qsTr("Core Link")
+                        }
+
+                        SignalChainDiagram {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            compact: root.compact
+                            probeConnected: !!root.probeObj.connected
+                            probeBackend: root.selectedBackend
+                            probeHalted: !!root.probeObj.halted
+                            deviceName: root.probeObj.device || root.targetObj.device || "STM32"
+                            elfExists: !!root.targetObj.elfExists
+                            svdExists: !!root.targetObj.svdExists
+                            iocExists: !!root.targetObj.iocExists
+                        }
+                    }
+                }
+
                 // Responsive 1-col (compact) or 2-col (wide) Grid
                 GridLayout {
                     Layout.fillWidth: true
@@ -193,11 +253,39 @@ Item {
                                     items: [
                                         { value: "jlink", label: "J-Link" },
                                         { value: "openocd", label: "OpenOCD" },
-                                        { value: "probe-rs", label: "probe-rs" },
-                                        { value: "pyocd", label: "pyOCD" }
+                                        { value: "mock", label: "Mock" }
                                     ]
                                     onActivated: function(val) {
                                         root.selectedBackend = val
+                                    }
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.s1 + 2
+
+                                Text {
+                                    text: qsTr("Target Device")
+                                    font.family: Theme.fontSans
+                                    font.pixelSize: Theme.textXs
+                                    font.weight: Theme.weightMedium
+                                    color: Theme.textSecondary
+                                }
+
+                                AppTextField {
+                                    id: deviceField
+                                    Layout.fillWidth: true
+                                    monospace: true
+                                    enabled: !root.probeObj.connected
+                                    text: root.probeObj.device || root.targetObj.device || "STM32H563ZI"
+                                    placeholderText: qsTr("e.g. STM32H563ZI / STM32F407VG")
+                                    onTextEdited: root._deviceEdited = true
+                                    onAccepted: {
+                                        if (!root.probeObj.connected) {
+                                            Workbench.probeConnect(root.selectedBackend, deviceField.text.trim())
+                                            root.toastRequested(qsTr("Connecting via %1...").arg(root.selectedBackend), "info")
+                                        }
                                     }
                                 }
                             }
@@ -231,7 +319,9 @@ Item {
                                     font.family: Theme.fontSans
                                     font.pixelSize: Theme.textXs
                                     color: Theme.danger
-                                    wrapMode: Text.WordWrap
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 6
+                                    elide: Text.ElideRight
                                 }
                             }
 
@@ -247,9 +337,8 @@ Item {
                                     onClicked: {
                                         if (root.probeObj.connected) {
                                             Workbench.probeDisconnect()
-                                            root.toastRequested(qsTr("Probe disconnected"), "info")
                                         } else {
-                                            Workbench.probeConnect(root.selectedBackend)
+                                            Workbench.probeConnect(root.selectedBackend, deviceField.text.trim())
                                             root.toastRequested(qsTr("Connecting via %1...").arg(root.selectedBackend), "info")
                                         }
                                     }

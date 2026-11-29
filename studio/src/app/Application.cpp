@@ -50,9 +50,10 @@ void printCliHelp() {
         "  -h, --help                Show this help and exit\n"
         "  -v, --version             Show version and exit\n"
         "  --project-dir <path>      Target embedded project root directory\n"
-        "  --provider <name>         LLM provider (openai/deepseek/qwen/openrouter/ollama/vllm/anthropic/gemini/mock)\n"
+        "  --provider <name>         LLM provider (openai/deepseek/qwen/openrouter/ollama/vllm/anthropic/gemini/custom/mock)\n"
         "  --model <name>            Model identifier\n"
         "  --base-url <url>          Custom API base URL\n"
+        "  --api-format <fmt>        Custom API wire protocol (openai|anthropic|gemini)\n"
         "  --api-key <key>           API key override\n"
         "  --mode <mode>             Interlock mode (interactive|auto_safe|read_only)\n"
         "  --mock-llm                Use built-in offline MockLlmProvider\n"
@@ -148,8 +149,13 @@ void runScreenshotMatrix(QQmlApplicationEngine &engine,
     const QStringList themes = {QStringLiteral("dark"), QStringLiteral("light")};
     const QStringList states = {
         QStringLiteral("agent-empty"),
+        QStringLiteral("ai-unconfigured"),
+        QStringLiteral("ai-connect-dialog"),
         QStringLiteral("agent-conversation"),
         QStringLiteral("agent-streaming"),
+        QStringLiteral("telemetry-stacks"),
+        QStringLiteral("telemetry-tasks"),
+        QStringLiteral("telemetry-flow"),
         QStringLiteral("plugin-probe"),
         QStringLiteral("plugin-watch"),
         QStringLiteral("plugin-rtos"),
@@ -256,6 +262,7 @@ int Application::run(int argc, char *argv[]) {
     parser.addOption(QCommandLineOption(QStringLiteral("provider"), QStringLiteral("LLM provider"), QStringLiteral("name")));
     parser.addOption(QCommandLineOption(QStringLiteral("model"), QStringLiteral("Model name"), QStringLiteral("name")));
     parser.addOption(QCommandLineOption(QStringLiteral("base-url"), QStringLiteral("Base URL"), QStringLiteral("url")));
+    parser.addOption(QCommandLineOption(QStringLiteral("api-format"), QStringLiteral("API wire format"), QStringLiteral("format")));
     parser.addOption(QCommandLineOption(QStringLiteral("api-key"), QStringLiteral("API key"), QStringLiteral("key")));
     parser.addOption(QCommandLineOption(QStringLiteral("mode"), QStringLiteral("Interlock mode"), QStringLiteral("mode")));
     parser.addOption(QCommandLineOption(QStringLiteral("mock-llm"), QStringLiteral("Use mock LLM")));
@@ -292,6 +299,9 @@ int Application::run(int argc, char *argv[]) {
     }
     if (parser.isSet(QStringLiteral("base-url"))) {
         settings.setBaseUrl(parser.value(QStringLiteral("base-url")));
+    }
+    if (parser.isSet(QStringLiteral("api-format"))) {
+        settings.setApiFormat(parser.value(QStringLiteral("api-format")));
     }
     if (parser.isSet(QStringLiteral("api-key"))) {
         settings.setApiKey(parser.value(QStringLiteral("api-key")));

@@ -14,7 +14,12 @@ class AppSettings : public QObject {
     Q_PROPERTY(QString provider READ provider WRITE setProvider NOTIFY providerChanged)
     Q_PROPERTY(QString model READ model WRITE setModel NOTIFY modelChanged)
     Q_PROPERTY(QString baseUrl READ baseUrl WRITE setBaseUrl NOTIFY baseUrlChanged)
+    Q_PROPERTY(QString apiFormat READ apiFormat WRITE setApiFormat NOTIFY apiFormatChanged)
+    Q_PROPERTY(QString extraHeaders READ extraHeaders WRITE setExtraHeaders NOTIFY extraHeadersChanged)
     Q_PROPERTY(QString apiKey READ apiKey WRITE setApiKey NOTIFY apiKeyChanged)
+    Q_PROPERTY(QString accountEmail READ accountEmail WRITE setAccountEmail NOTIFY accountChanged)
+    Q_PROPERTY(QString accountGatewayUrl READ accountGatewayUrl WRITE setAccountGatewayUrl NOTIFY accountChanged)
+    Q_PROPERTY(bool accountSignedIn READ accountSignedIn NOTIFY accountChanged)
     Q_PROPERTY(QString interlockMode READ interlockMode WRITE setInterlockMode NOTIFY interlockModeChanged)
     Q_PROPERTY(bool mockLlm READ mockLlm WRITE setMockLlm NOTIFY mockLlmChanged)
     Q_PROPERTY(bool autoStartEngine READ autoStartEngine WRITE setAutoStartEngine NOTIFY autoStartEngineChanged)
@@ -41,6 +46,9 @@ class AppSettings : public QObject {
     Q_PROPERTY(bool testingConnection READ testingConnection NOTIFY connectionTestChanged)
     Q_PROPERTY(QString connectionTestResult READ connectionTestResult NOTIFY connectionTestChanged)
     Q_PROPERTY(bool connectionTestOk READ connectionTestOk NOTIFY connectionTestChanged)
+    Q_PROPERTY(bool fetchingModels READ fetchingModels NOTIFY fetchedModelsChanged)
+    Q_PROPERTY(QStringList fetchedModels READ fetchedModels NOTIFY fetchedModelsChanged)
+    Q_PROPERTY(QString fetchedModelsError READ fetchedModelsError NOTIFY fetchedModelsChanged)
     Q_PROPERTY(QStringList recentProjects READ recentProjects NOTIFY recentProjectsChanged)
     Q_PROPERTY(QStringList watchExpressions READ watchExpressions WRITE setWatchExpressions NOTIFY watchExpressionsChanged)
     Q_PROPERTY(QStringList enabledPlugins READ enabledPlugins WRITE setEnabledPlugins NOTIFY enabledPluginsChanged)
@@ -72,8 +80,21 @@ public:
     QString baseUrl() const { return m_baseUrl; }
     void setBaseUrl(const QString &value);
 
+    QString apiFormat() const { return m_apiFormat; }
+    void setApiFormat(const QString &value);
+
+    QString extraHeaders() const { return m_extraHeaders; }
+    void setExtraHeaders(const QString &value);
+
     QString apiKey() const { return m_apiKey; }
     void setApiKey(const QString &value);
+
+    QString accountEmail() const { return m_accountEmail; }
+    Q_INVOKABLE void setAccountEmail(const QString &value);
+    QString accountGatewayUrl() const { return m_accountGatewayUrl; }
+    Q_INVOKABLE void setAccountGatewayUrl(const QString &value);
+    bool accountSignedIn() const { return !m_accountEmail.trimmed().isEmpty(); }
+    Q_INVOKABLE void clearAccount();
 
     QString interlockMode() const { return m_interlockMode; }
     void setInterlockMode(const QString &value);
@@ -145,6 +166,12 @@ public:
     void setTestingConnection(bool testing);
     void setConnectionTestResult(bool ok, const QString &message);
 
+    bool fetchingModels() const { return m_fetchingModels; }
+    QStringList fetchedModels() const { return m_fetchedModels; }
+    QString fetchedModelsError() const { return m_fetchedModelsError; }
+    void setFetchingModels(bool fetching);
+    void setFetchedModelsResult(const QStringList &models, const QString &error = QString());
+
     QStringList recentProjects() const { return m_recentProjects; }
     QStringList watchExpressions() const { return m_watchExpressions; }
     void setWatchExpressions(const QStringList &value);
@@ -169,6 +196,7 @@ public:
     Q_INVOKABLE void setShowThinking(bool value);
 
     Q_INVOKABLE void addRecentProject(const QString &path);
+    Q_INVOKABLE void removeRecentProject(const QString &path);
     Q_INVOKABLE void clearRecentProjects();
     Q_INVOKABLE void resetToDefaults();
     Q_INVOKABLE void sync();
@@ -182,7 +210,10 @@ signals:
     void providerChanged();
     void modelChanged();
     void baseUrlChanged();
+    void apiFormatChanged();
+    void extraHeadersChanged();
     void apiKeyChanged();
+    void accountChanged();
     void interlockModeChanged();
     void mockLlmChanged();
     void autoStartEngineChanged();
@@ -205,6 +236,7 @@ signals:
     void rememberKeyChanged();
     void autoRefreshChanged();
     void connectionTestChanged();
+    void fetchedModelsChanged();
     void recentProjectsChanged();
     void watchExpressionsChanged();
     void enabledPluginsChanged();
@@ -227,7 +259,11 @@ private:
     QString m_provider;
     QString m_model;
     QString m_baseUrl;
+    QString m_apiFormat = QStringLiteral("openai");
+    QString m_extraHeaders;
     QString m_apiKey;
+    QString m_accountEmail;
+    QString m_accountGatewayUrl = QStringLiteral("https://api.mcuharness.dev/v1");
     QString m_interlockMode;
     bool m_mockLlm = false;
     bool m_autoStartEngine = true;
@@ -252,6 +288,9 @@ private:
     bool m_testingConnection = false;
     QString m_connectionTestResult;
     bool m_connectionTestOk = false;
+    bool m_fetchingModels = false;
+    QStringList m_fetchedModels;
+    QString m_fetchedModelsError;
     QStringList m_recentProjects;
     QStringList m_watchExpressions;
     QStringList m_enabledPlugins;

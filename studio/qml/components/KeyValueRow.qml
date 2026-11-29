@@ -33,6 +33,7 @@ RowLayout {
 
     Text {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         text: root.value.length > 0 ? root.value : "—"
         font.family: root.monospace ? Theme.fontMono : Theme.fontSans
         font.pixelSize: root.monospace ? Theme.textSm : Theme.textBase

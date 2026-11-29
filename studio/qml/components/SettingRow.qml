@@ -20,8 +20,10 @@ Rectangle {
 
     visible: matchesFilter
     Layout.fillWidth: true
+    Layout.minimumWidth: 0
     implicitHeight: visible ? row.implicitHeight + Theme.s3 * 2 : 0
     radius: Theme.radiusMd + 2
+    clip: true
     color: rowHover.hovered ? Theme.bgElevated : "transparent"
 
     Behavior on color {
@@ -40,26 +42,29 @@ Rectangle {
 
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             spacing: 2
 
             Text {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: root.title
                 font.family: Theme.fontSans
                 font.pixelSize: Theme.textBase
                 font.weight: Theme.weightMedium
                 color: Theme.textPrimary
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
             }
 
             Text {
                 visible: root.description.length > 0
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: root.description
                 font.family: Theme.fontSans
                 font.pixelSize: Theme.textSm
                 color: Theme.textSecondary
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
             }
         }
 

@@ -24,7 +24,11 @@ void DemoSeeder::seed(WorkbenchController *wb,
     wb->setEngineReadyDemo(QStringLiteral("deepseek"),
                            QStringLiteral("deepseek-chat"),
                            QStringLiteral("interactive"),
-                           QStringLiteral("sess-20261126-foc"));
+                           QStringLiteral("sess-20261126-foc"),
+                           state != QStringLiteral("ai-unconfigured") && state != QStringLiteral("ai-connect-dialog"),
+                           (state == QStringLiteral("ai-unconfigured") || state == QStringLiteral("ai-connect-dialog"))
+                               ? QStringLiteral("Missing API key for provider 'openai'")
+                               : QString());
     wb->setTokenUsageText(QStringLiteral("tokens: 3,420 (2,680 in / 740 out)"));
 
     QVariantMap target;
@@ -269,25 +273,34 @@ void DemoSeeder::seed(WorkbenchController *wb,
             {QStringLiteral("message_count"), 6},
             {QStringLiteral("updated_at"), nowSec - 30},
             {QStringLiteral("preview"), QStringLiteral("/crash BusFault during UART3 DMA RX + TIM1 FOC loop")},
+            {QStringLiteral("pinned"), true},
+            {QStringLiteral("archived"), false},
+            {QStringLiteral("tags"), QJsonArray{QStringLiteral("HardFault"), QStringLiteral("DMA")}},
         },
         QJsonObject{
             {QStringLiteral("session_id"), QStringLiteral("sess-20261125-bringup")},
             {QStringLiteral("message_count"), 12},
             {QStringLiteral("updated_at"), nowSec - 7200},
             {QStringLiteral("preview"), QStringLiteral("/bringup Verify STM32H563 HSE 24MHz PLL and SWD probe")},
+            {QStringLiteral("pinned"), false},
+            {QStringLiteral("archived"), false},
+            {QStringLiteral("tags"), QJsonArray{QStringLiteral("Bring-Up")}},
         },
         QJsonObject{
             {QStringLiteral("session_id"), QStringLiteral("sess-20261124-hil")},
             {QStringLiteral("message_count"), 9},
             {QStringLiteral("updated_at"), nowSec - 90000},
             {QStringLiteral("preview"), QStringLiteral("/hil tests/hil_foc_overcurrent.toml regression pass")},
+            {QStringLiteral("pinned"), false},
+            {QStringLiteral("archived"), true},
+            {QStringLiteral("tags"), QJsonArray{QStringLiteral("HIL"), QStringLiteral("Verified")}},
         },
     };
     wb->sessions()->updateSessions(sessionsArr, QStringLiteral("sess-20261126-foc"));
 
     // Conversation timeline
     wb->conversation()->clear();
-    if (state == QStringLiteral("agent-empty")) {
+    if (state == QStringLiteral("agent-empty") || state == QStringLiteral("ai-unconfigured") || state == QStringLiteral("ai-connect-dialog")) {
         wb->setAgentPhaseDemo(QStringLiteral("idle"));
     } else {
         wb->conversation()->appendUserMessage(

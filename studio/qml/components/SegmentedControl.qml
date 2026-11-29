@@ -9,6 +9,7 @@ FocusScope {
     property string currentValue: ""
     property int currentIndex: 0
     property bool compact: false
+    property string _localValue: ""
 
     signal activated(string value, int index)
 
@@ -17,6 +18,7 @@ FocusScope {
     activeFocusOnTab: true
 
     onCurrentValueChanged: {
+        _localValue = currentValue
         for (var i = 0; i < items.length; ++i) {
             var v = typeof items[i] === "string" ? items[i] : (items[i].value ?? "")
             if (v === currentValue) {
@@ -41,7 +43,7 @@ FocusScope {
         if (idx < 0 || idx >= items.length) return
         currentIndex = idx
         var val = typeof items[idx] === "string" ? items[idx] : (items[idx].value ?? "")
-        currentValue = val
+        _localValue = val
         activated(val, idx)
     }
 
@@ -81,12 +83,14 @@ FocusScope {
                     readonly property string itemIcon: typeof modelData === "string" ? "" : (modelData.icon ?? "")
                     readonly property bool selected: root.currentValue.length > 0
                         ? (itemValue === root.currentValue)
-                        : (index === root.currentIndex)
+                        : (root._localValue.length > 0 ? (itemValue === root._localValue) : (index === root.currentIndex))
 
+                    Layout.fillWidth: true
                     Layout.fillHeight: true
+                    Layout.minimumWidth: segRow.implicitWidth + Theme.s3 * 2
                     implicitWidth: segRow.implicitWidth + Theme.s3 * 2
                     radius: Theme.radiusMd
-                    color: selected ? Theme.bgSurface : (segHover.hovered ? Theme.bgHover : "transparent")
+                    color: selected ? Theme.bgSurface : (segMouse.containsMouse ? Theme.bgHover : "transparent")
                     border.color: selected ? Theme.border : "transparent"
                     border.width: selected ? 1 : 0
 
@@ -94,9 +98,12 @@ FocusScope {
                         ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 }
                     }
 
-                    HoverHandler { id: segHover }
-                    TapHandler {
-                        onTapped: {
+                    MouseArea {
+                        id: segMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
                             root.forceActiveFocus(Qt.MouseFocusReason)
                             root.selectIdx(seg.index)
                         }

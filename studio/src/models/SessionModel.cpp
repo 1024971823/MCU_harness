@@ -42,6 +42,10 @@ QVariant SessionModel::data(const QModelIndex &index, int role) const {
     }
     case PreviewRole:       return e.preview;
     case IsCurrentRole:     return e.isCurrent;
+    case TitleRole:         return e.title;
+    case ArchivedRole:      return e.archived;
+    case PinnedRole:        return e.pinned;
+    case TagsRole:          return e.tags;
     default:                return {};
     }
 }
@@ -62,6 +66,10 @@ QHash<int, QByteArray> SessionModel::roleNames() const {
         {RelativeTimeRole,  "relativeTime"},
         {PreviewRole,       "preview"},
         {IsCurrentRole,     "isCurrent"},
+        {TitleRole,         "title"},
+        {ArchivedRole,      "archived"},
+        {PinnedRole,        "pinned"},
+        {TagsRole,          "tags"},
     };
 }
 
@@ -108,6 +116,16 @@ void SessionModel::updateSessions(const QJsonArray &sessionsArr, const QString &
         }
         e.preview = obj.value(QStringLiteral("preview")).toString();
         e.isCurrent = (!m_currentSessionId.isEmpty() && e.sessionId == m_currentSessionId);
+        e.title = obj.value(QStringLiteral("title")).toString().trimmed();
+        e.archived = obj.value(QStringLiteral("archived")).toBool(false);
+        e.pinned = obj.value(QStringLiteral("pinned")).toBool(false);
+        const QJsonArray tagArr = obj.value(QStringLiteral("tags")).toArray();
+        for (const QJsonValue &tv : tagArr) {
+            const QString t = tv.toString().trimmed();
+            if (!t.isEmpty() && !e.tags.contains(t)) {
+                e.tags.append(t);
+            }
+        }
         next.append(std::move(e));
     }
 
@@ -125,6 +143,65 @@ void SessionModel::setCurrentSessionId(const QString &currentSessionId) {
             m_entries[i].isCurrent = cur;
             const QModelIndex idx = index(i);
             emit dataChanged(idx, idx, {IsCurrentRole});
+        }
+    }
+}
+
+void SessionModel::updateSessionMetaLocal(const QString &sessionId,
+                                          bool hasArchived,
+                                          bool archived,
+                                          bool hasPinned,
+                                          bool pinned,
+                                          bool hasTitle,
+                                          const QString &title,
+                                          bool hasTags,
+                                          const QStringList &tags) {
+    for (int i = 0; i < m_entries.size(); ++i) {
+        if (m_entries.at(i).sessionId != sessionId) {
+            continue;
+        }
+        QList<int> changedRoles;
+        if (hasArchived && m_entries.at(i).archived != archived) {
+            m_entries[i].archived = archived;
+            changedRoles.append(ArchivedRole);
+        }
+        if (hasPinned && m_entries.at(i).pinned != pinned) {
+            m_entries[i].pinned = pinned;
+            changedRoles.append(PinnedRole);
+        }
+        if (hasTitle && m_entries.at(i).title != title.trimmed()) {
+            m_entries[i].title = title.trimmed();
+            changedRoles.append(TitleRole);
+        }
+        if (hasTags) {
+            QStringList cleanTags;
+            for (const QString &t : tags) {
+                const QString s = t.trimmed();
+                if (!s.isEmpty() && !cleanTags.contains(s)) {
+                    cleanTags.append(s);
+                }
+            }
+            if (m_entries.at(i).tags != cleanTags) {
+                m_entries[i].tags = cleanTags;
+                changedRoles.append(TagsRole);
+            }
+        }
+        if (!changedRoles.isEmpty()) {
+            const QModelIndex idx = index(i);
+            emit dataChanged(idx, idx, changedRoles);
+        }
+        return;
+    }
+}
+
+void SessionModel::removeSessionLocal(const QString &sessionId) {
+    for (int i = 0; i < m_entries.size(); ++i) {
+        if (m_entries.at(i).sessionId == sessionId) {
+            beginRemoveRows(QModelIndex(), i, i);
+            m_entries.removeAt(i);
+            endRemoveRows();
+            emit countChanged();
+            return;
         }
     }
 }

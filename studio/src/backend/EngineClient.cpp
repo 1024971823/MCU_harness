@@ -242,6 +242,9 @@ void EngineClient::spawnProcess() {
     if (!m_config.baseUrl.trimmed().isEmpty()) {
         args << QStringLiteral("--base-url") << m_config.baseUrl.trimmed();
     }
+    if (!m_config.apiFormat.trimmed().isEmpty()) {
+        args << QStringLiteral("--api-format") << m_config.apiFormat.trimmed();
+    }
     if (!m_config.apiKey.trimmed().isEmpty()) {
         args << QStringLiteral("--api-key") << m_config.apiKey.trimmed();
     }
@@ -259,6 +262,9 @@ void EngineClient::spawnProcess() {
     env.insert(QStringLiteral("PYTHONUNBUFFERED"), QStringLiteral("1"));
     env.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
     env.insert(QStringLiteral("PYTHONWARNINGS"), QStringLiteral("ignore::RuntimeWarning"));
+    if (!m_config.extraHeaders.trimmed().isEmpty()) {
+        env.insert(QStringLiteral("MCU_AGENT_EXTRA_HEADERS"), m_config.extraHeaders.trimmed());
+    }
 
     if (!repoRoot.isEmpty()) {
         const QString srcPath = QDir(repoRoot).filePath(QStringLiteral("src"));

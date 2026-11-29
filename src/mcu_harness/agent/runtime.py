@@ -91,13 +91,115 @@ def _sessions_dir(project_dir: str | Path) -> Path:
     return sessions_dir
 
 
+def _clean_session_id(session_id: str) -> str:
+    clean_id = Path(str(session_id or "")).name.strip()
+    if clean_id.endswith(".jsonl"):
+        clean_id = clean_id[:-6]
+    if not clean_id or clean_id in (".", ".."):
+        raise ValueError("Invalid session_id")
+    return clean_id
+
+
+def _session_meta_path(project_dir: str | os.PathLike) -> Path:
+    root = Path(project_dir).expanduser().resolve()
+    return root / ".mcu-harness" / "sessions" / "_meta.json"
+
+
+def _load_session_meta(project_dir: str | os.PathLike) -> dict[str, dict[str, Any]]:
+    meta_path = _session_meta_path(project_dir)
+    if not meta_path.is_file():
+        return {}
+    try:
+        raw = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for k, v in raw.items():
+        if isinstance(k, str) and isinstance(v, dict):
+            out[k] = dict(v)
+    return out
+
+
+def _save_session_meta(project_dir: str | os.PathLike, meta: dict[str, dict[str, Any]]) -> None:
+    sessions_dir = _sessions_dir(project_dir)
+    meta_path = sessions_dir / "_meta.json"
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _normalize_session_tags(tags: Any) -> list[str]:
+    if not isinstance(tags, (list, tuple)):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for t in tags:
+        s = str(t or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s[:32])
+    return out
+
+
+def update_session_meta(
+    project_dir: str | os.PathLike,
+    session_id: str,
+    *,
+    archived: bool | None = None,
+    pinned: bool | None = None,
+    title: str | None = None,
+    tags: list[str] | None = None,
+) -> dict[str, Any]:
+    """更新指定会话的归档、置顶标记、自定义标题和标签，持久化到 `_meta.json`。"""
+    clean_id = _clean_session_id(session_id)
+    meta = _load_session_meta(project_dir)
+    entry = dict(meta.get(clean_id, {}))
+
+    if archived is not None:
+        entry["archived"] = bool(archived)
+    if pinned is not None:
+        entry["pinned"] = bool(pinned)
+    if title is not None:
+        entry["title"] = str(title).strip()[:120]
+    if tags is not None:
+        entry["tags"] = _normalize_session_tags(tags)
+
+    norm = {
+        "archived": bool(entry.get("archived", False)),
+        "pinned": bool(entry.get("pinned", False)),
+        "title": str(entry.get("title", "") or "").strip(),
+        "tags": _normalize_session_tags(entry.get("tags", [])),
+    }
+    meta[clean_id] = norm
+    _save_session_meta(project_dir, meta)
+    return norm
+
+
+def delete_session(project_dir: str | os.PathLike, session_id: str) -> bool:
+    """删除会话 `.jsonl` 文件及 `_meta.json` 中的对应元数据。"""
+    clean_id = _clean_session_id(session_id)
+    root = Path(project_dir).expanduser().resolve()
+    fpath = root / ".mcu-harness" / "sessions" / f"{clean_id}.jsonl"
+    deleted = False
+    if fpath.is_file():
+        fpath.unlink()
+        deleted = True
+    meta = _load_session_meta(project_dir)
+    if clean_id in meta:
+        del meta[clean_id]
+        _save_session_meta(project_dir, meta)
+        deleted = True
+    return deleted
+
+
 def list_sessions(project_dir: str | os.PathLike) -> list[dict[str, Any]]:
-    """列出 `<project_dir>/.mcu-harness/sessions/` 下已保存的会话，按最近更新时间倒序。"""
+    """列出 `<project_dir>/.mcu-harness/sessions/` 下已保存的会话，置顶优先、按更新时间倒序。"""
     root = Path(project_dir).expanduser().resolve()
     sessions_dir = root / ".mcu-harness" / "sessions"
     if not sessions_dir.is_dir():
         return []
 
+    meta_map = _load_session_meta(root)
     out: list[dict[str, Any]] = []
     for fpath in sessions_dir.glob("*.jsonl"):
         try:
@@ -113,18 +215,24 @@ def list_sessions(project_dir: str | os.PathLike) -> list[dict[str, Any]]:
                     payload = rec.get("payload", {})
                     if not preview and payload.get("role") == "user":
                         preview = str(payload.get("content", ""))[:80]
+            sid = fpath.stem
+            smeta = meta_map.get(sid, {})
             out.append(
                 {
-                    "session_id": fpath.stem,
+                    "session_id": sid,
                     "path": str(fpath),
                     "message_count": msg_count,
                     "updated_at": st.st_mtime,
                     "preview": preview,
+                    "title": str(smeta.get("title", "") or "").strip(),
+                    "archived": bool(smeta.get("archived", False)),
+                    "pinned": bool(smeta.get("pinned", False)),
+                    "tags": _normalize_session_tags(smeta.get("tags", [])),
                 }
             )
         except Exception:
             continue
-    out.sort(key=lambda item: item["updated_at"], reverse=True)
+    out.sort(key=lambda item: (not item["pinned"], -item["updated_at"]))
     return out
 
 
@@ -380,8 +488,14 @@ class AgentRuntime:
         return supports
 
     def request_cancel(self) -> None:
-        """请求取消当前正在执行的对话轮次。"""
+        """请求取消当前正在执行的对话轮次并立即中止进行中的 HTTP 请求。"""
         self._cancel_event.set()
+        abort_fn = getattr(self.provider, "abort_active_request", None)
+        if callable(abort_fn):
+            try:
+                abort_fn()
+            except Exception:
+                pass
 
     def run_turn(
         self,
@@ -476,6 +590,15 @@ class AgentRuntime:
                     cancelled = True
                     break
                 except LlmError as exc:
+                    if self._cancel_event.is_set():
+                        if partial_deltas or partial_reasoning:
+                            final_text = "".join(partial_deltas)
+                            cancel_msg = {"role": "assistant", "content": final_text}
+                            if partial_reasoning:
+                                cancel_msg["reasoning"] = "".join(partial_reasoning)
+                            self._record_message(cancel_msg)
+                        cancelled = True
+                        break
                     res = TurnResult(
                         text=final_text,
                         steps=steps,

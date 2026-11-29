@@ -84,6 +84,7 @@ AppDialog {
         out.push({ category: qsTr("View"),      icon: Icons.panelLeft,  hue: Theme.hueSky,     label: qsTr("Toggle Threads Sidebar"),     shortcut: "Ctrl+B", action: "toggleThreads",     payload: null })
         out.push({ category: qsTr("View"),      icon: Icons.panelRight, hue: Theme.hueCyan,    label: qsTr("Toggle Plugin Panel"),        shortcut: "Ctrl+J", action: "togglePluginPanel", payload: null })
         out.push({ category: qsTr("View"),      icon: Theme.isDark ? Icons.sun : Icons.moon, hue: Theme.hueViolet, label: qsTr("Toggle Light / Dark Theme"), shortcut: "", action: "theme", payload: null })
+        out.push({ category: qsTr("View"),      icon: Icons.orbit,      hue: Theme.accent,     label: qsTr("Replay Entrance Animation"), shortcut: "",       action: "replayBoot",        payload: null })
         out.push({ category: qsTr("View"),      icon: Icons.languages,  hue: Theme.hueEmerald, label: qsTr("Switch Language (EN / 中文)"), shortcut: "",       action: "language",          payload: null })
 
         out.push({ category: qsTr("Account"),   icon: Icons.keyRound,   hue: Theme.hueEmerald, label: qsTr("Manage License"),             shortcut: "",       action: "license",           payload: null })

@@ -2,7 +2,7 @@
 
 ## 1. Prerequisites
 
-Fetch third-party fonts (`Inter`, `JetBrains Mono`), `Lucide` icons, `TweetNaCl`, and Linux AppImage packaging binaries (`linuxdeploy`, `linuxdeploy-plugin-qt`, `appimagetool`):
+Fetch third-party fonts (`Inter`, `JetBrains Mono`), `128` `Lucide` SVG icons, `TweetNaCl`, and Linux AppImage packaging binaries (`linuxdeploy`, `linuxdeploy-plugin-qt`, `appimagetool`, and offline `runtime-x86_64` so `build_appimage.sh` works offline without network access):
 
 ```bash
 bash tools/fetch_third_party.sh
@@ -27,6 +27,7 @@ ctest --preset release --output-on-failure
 cd studio
 cmake --build --preset release --target package
 # Output: ../dist/mcu-harness-studio_1.0.0_amd64.deb
+rm -rf ../dist/_CPack_Packages
 dpkg-deb -I ../dist/mcu-harness-studio_1.0.0_amd64.deb
 ```
 
@@ -35,6 +36,18 @@ dpkg-deb -I ../dist/mcu-harness-studio_1.0.0_amd64.deb
 ```bash
 bash studio/packaging/appimage/build_appimage.sh
 # Output: dist/MCU_Harness_Studio-1.0.0-x86_64.AppImage
+./dist/MCU_Harness_Studio-1.0.0-x86_64.AppImage --appimage-extract-and-run --version
+```
+
+### Launch Demo & Capture Headless Visual QA Matrix (`88` PNGs)
+
+```bash
+# Interactive desktop launch with bilingual streaming Mock LLM
+./studio/build/release/mcu-harness-studio --mock-llm /path/to/fw_project
+
+# Headless offscreen screenshot matrix (22 states x 2 themes x 2 locales)
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  ./studio/build/release/mcu-harness-studio --screenshot studio/build/screenshots
 ```
 
 > **Note**: The AppImage bundles the Qt 6 QML GUI (`mcu-harness-studio`) and embedded Python engine sources (`usr/share/mcu-harness-studio/python/mcu_harness`), and invokes the host `python3` (`>= 3.10`) runtime to execute the backend RPC engine.

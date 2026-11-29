@@ -1,24 +1,30 @@
-"""纯标准库多厂商大模型路由层（OpenAI 兼容 / Anthropic / Gemini / Mock）。
+"""纯标准库多厂商大模型路由层（OpenAI 兼容 / Anthropic / Gemini / 自定义 API / Mock）。
 
 职责：
     1. 定义统一的 `ToolCall`、`LlmResponse`、`LlmError` 与 `LlmProvider` 抽象接口。
     2. 实现 4 个纯标准库（`urllib.request`）Provider：
-       - `OpenAICompatProvider`：支持 openai / deepseek / qwen / openrouter / ollama / vllm，
+       - `OpenAICompatProvider`：支持 openai / deepseek / qwen / openrouter / ollama / vllm / custom (openai 格式)，
          同时支持普通 JSON 响应与 `on_text_delta` 触发时的 SSE 流式解析及分片 `tool_calls` 拼装。
        - `AnthropicProvider`：适配 `/v1/messages`、`input_schema`、`tool_use` 与 `tool_result`。
        - `GeminiProvider`：适配 `/v1beta/models/<model>:generateContent`、`systemInstruction`、
          `functionDeclarations`、`functionCall` 与 `functionResponse`。
        - `MockLlmProvider`：支持预设响应序列或回调函数，记录 `call_history` 供单测与演示使用。
     3. `create_provider()` 按「显式参数 > 工程 mcu-harness.toml [agent] > 用户 ~/.config/mcu-harness/agent.toml [agent]
-       > 环境变量 MCU_AGENT_* > 厂商默认配置」解析并实例化 Provider。
+       > 环境变量 MCU_AGENT_* > 厂商默认配置」解析并实例化 Provider；支持 `custom` 第三方自定义 API、
+       `api_format`（openai/anthropic/gemini）与自定义 `extra_headers`。
+    4. `list_provider_models()` 支持向第三方 API 端点查询可用模型列表。
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import socket
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
 from collections import deque
@@ -74,11 +80,60 @@ class LlmResponse:
         }
 
 
+_PROVIDER_ABORT_LOCK = threading.Lock()
+
+
 class LlmProvider(ABC):
     """统一大模型调用抽象基类。"""
 
     provider_name: str
     model: str
+    configured: bool = True
+
+    def _get_active_responses(self) -> set[Any]:
+        with _PROVIDER_ABORT_LOCK:
+            active = self.__dict__.get("_active_responses")
+            if active is None:
+                active = set()
+                self.__dict__["_active_responses"] = active
+            return active
+
+    @contextlib.contextmanager
+    def _track_response(self, resp: Any):
+        active = self._get_active_responses()
+        with _PROVIDER_ABORT_LOCK:
+            active.add(resp)
+        try:
+            yield resp
+        finally:
+            with _PROVIDER_ABORT_LOCK:
+                active.discard(resp)
+
+    def abort_active_request(self) -> int:
+        """强制关闭当前进行中的 HTTP 响应与底层套接字，使阻塞请求立即中断。"""
+        with _PROVIDER_ABORT_LOCK:
+            targets = list(self.__dict__.get("_active_responses") or ())
+        for resp in targets:
+            try:
+                raw_fp = getattr(resp, "fp", None)
+                raw_io = getattr(raw_fp, "raw", None)
+                raw_sock = getattr(raw_io, "_sock", None)
+                if raw_sock is not None:
+                    try:
+                        raw_sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    try:
+                        raw_sock.close()
+                    except OSError:
+                        pass
+            except Exception:
+                pass
+            try:
+                resp.close()
+            except Exception:
+                pass
+        return len(targets)
 
     @abstractmethod
     def complete(
@@ -186,12 +241,15 @@ def _http_post_json(
     *,
     timeout_s: float,
     provider_name: str,
+    track_response: Callable[[Any], Any] | None = None,
 ) -> dict[str, Any]:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
+            ctx = track_response(resp) if track_response is not None else contextlib.nullcontext(resp)
+            with ctx:
+                raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         err_body = ""
         try:
@@ -210,6 +268,118 @@ def _http_post_json(
     if not isinstance(parsed, dict):
         raise LlmError(f"{provider_name} returned non-object JSON response: {type(parsed).__name__}")
     return parsed
+
+
+def _http_get_json(
+    url: str,
+    headers: dict[str, str],
+    *,
+    timeout_s: float,
+    provider_name: str,
+) -> Any:
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace").strip()
+        except Exception:
+            pass
+        detail = err_body or str(exc.reason)
+        raise LlmError(f"{provider_name} HTTP {exc.code} from {url}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise LlmError(f"{provider_name} GET request failed ({url}): {exc}") from exc
+
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise LlmError(f"{provider_name} returned invalid JSON response: {exc} ({raw[:200]})") from exc
+
+
+VALID_API_FORMATS: tuple[str, ...] = ("openai", "openai_responses", "anthropic", "gemini")
+
+
+def _normalize_api_format(raw: str | None) -> str:
+    s = str(raw or "").strip().lower()
+    if not s:
+        return "openai"
+    if s in ("responses", "openai_responses", "openai-responses"):
+        return "openai_responses"
+    return s
+
+
+def _normalize_extra_headers(raw: Any) -> dict[str, str]:
+    """将 dict / JSON 字符串 / `Key: Value` 多行文本规范化为 HTTP 头字典。"""
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        items = list(raw.items())
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return {}
+        if text.startswith("{"):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise LlmError(f"Invalid JSON in extra_headers: {exc}") from exc
+            if not isinstance(parsed, dict):
+                raise LlmError("extra_headers JSON must be an object")
+            items = list(parsed.items())
+        else:
+            items = []
+            for raw_line in text.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                elif "=" in line:
+                    k, v = line.split("=", 1)
+                else:
+                    raise LlmError(f"Invalid header line {line!r}; expected 'Key: Value'")
+                items.append((k, v))
+    else:
+        raise LlmError(f"Unsupported extra_headers type: {type(raw).__name__}")
+
+    out: dict[str, str] = {}
+    for k, v in items:
+        key = str(k).strip()
+        val = str(v).strip()
+        if not key:
+            raise LlmError("Custom HTTP header name cannot be empty")
+        if any(ch in key for ch in ("\r", "\n", "\x00")) or any(ch in val for ch in ("\r", "\n", "\x00")):
+            raise LlmError(f"Invalid control character in HTTP header {key!r}")
+        out[key] = val
+    return out
+
+
+def _merge_headers(base: dict[str, str], extra: dict[str, str] | None) -> dict[str, str]:
+    """按大小写不敏感的键合并请求头，`extra` 覆盖同名内置头。"""
+    merged = dict(base)
+    if not extra:
+        return merged
+    lower_map = {k.lower(): k for k in merged}
+    for k, v in extra.items():
+        existing_key = lower_map.get(k.lower())
+        if existing_key is not None and existing_key != k:
+            del merged[existing_key]
+        merged[k] = v
+        lower_map[k.lower()] = k
+    return merged
+
+
+def _validate_http_base_url(url: str | None, *, provider_name: str) -> str:
+    cleaned = str(url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise LlmError(
+            f"Provider {provider_name!r} requires a valid http(s):// base_url "
+            "(set --base-url, MCU_AGENT_BASE_URL, or [agent].base_url)"
+        )
+    return cleaned
 
 
 # ---------------------------------------------------------------------------
@@ -359,13 +529,19 @@ class OpenAICompatProvider(LlmProvider):
         api_key: str | None = None,
         base_url: str | None = None,
         timeout_s: float = 120.0,
+        extra_headers: dict[str, str] | str | None = None,
     ) -> None:
         preset = OPENAI_COMPAT_PRESETS.get(provider_name.lower(), OPENAI_COMPAT_PRESETS["openai"])
         self.provider_name = provider_name.lower()
-        self.model = model or str(preset["default_model"])
+        self.api_format = "openai"
+        self.model = model or ("default" if self.provider_name == "custom" else str(preset["default_model"]))
         self.api_key = api_key or ""
-        self.base_url = (base_url or str(preset["base_url"])).rstrip("/")
+        raw_base = (base_url or ("" if self.provider_name == "custom" else str(preset["base_url"]))).strip().rstrip("/")
+        if raw_base.endswith("/chat/completions"):
+            raw_base = raw_base[: -len("/chat/completions")].rstrip("/")
+        self.base_url = raw_base
         self.timeout_s = float(timeout_s)
+        self.extra_headers = _normalize_extra_headers(extra_headers)
 
     def _build_messages(self, messages: list[dict[str, Any]], system: str) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -489,7 +665,7 @@ class OpenAICompatProvider(LlmProvider):
         splitter = _ThinkTagSplitter(on_text=_emit_text, on_reasoning=_emit_reasoning)
 
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp, self._track_response(resp):
                 content_type = (resp.headers.get("Content-Type") or "").lower()
                 if "application/json" in content_type and "text/event-stream" not in content_type:
                     raw = resp.read().decode("utf-8", errors="replace")
@@ -599,6 +775,7 @@ class OpenAICompatProvider(LlmProvider):
         }
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = _merge_headers(headers, self.extra_headers)
 
         payload: dict[str, Any] = {
             "model": self.model,
@@ -624,7 +801,462 @@ class OpenAICompatProvider(LlmProvider):
                 on_reasoning_delta=on_reasoning_delta,
             )
 
-        data = _http_post_json(url, payload, headers, timeout_s=self.timeout_s, provider_name=self.provider_name)
+        data = _http_post_json(
+            url,
+            payload,
+            headers,
+            timeout_s=self.timeout_s,
+            provider_name=self.provider_name,
+            track_response=self._track_response,
+        )
+        return self._parse_json_response(data)
+
+
+# ---------------------------------------------------------------------------
+# 1b. OpenAIResponsesProvider (`/v1/responses`)
+# ---------------------------------------------------------------------------
+
+
+class OpenAIResponsesProvider(LlmProvider):
+    """OpenAI Responses API (`/v1/responses`) 路由（支持 JSON 与 SSE 流式响应及 function_call 工具调用）。"""
+
+    def __init__(
+        self,
+        *,
+        provider_name: str = "custom",
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        timeout_s: float = 120.0,
+        extra_headers: dict[str, str] | str | None = None,
+    ) -> None:
+        preset = OPENAI_COMPAT_PRESETS.get(provider_name.lower(), OPENAI_COMPAT_PRESETS["openai"])
+        self.provider_name = provider_name.lower()
+        self.api_format = "openai_responses"
+        self.model = model or ("default" if self.provider_name == "custom" else str(preset["default_model"]))
+        self.api_key = api_key or ""
+        raw_base = (base_url or ("" if self.provider_name == "custom" else str(preset["base_url"]))).strip().rstrip("/")
+        for suffix in ("/responses", "/chat/completions"):
+            if raw_base.endswith(suffix):
+                raw_base = raw_base[: -len(suffix)].rstrip("/")
+                break
+        if raw_base and urllib.parse.urlparse(raw_base).path in ("", "/"):
+            raw_base = f"{raw_base}/v1"
+        self.base_url = raw_base
+        self.timeout_s = float(timeout_s)
+        self.extra_headers = _normalize_extra_headers(extra_headers)
+
+    def _build_input(self, messages: list[dict[str, Any]], system: str) -> tuple[str, list[dict[str, Any]]]:
+        sys_parts: list[str] = [system] if system else []
+        items: list[dict[str, Any]] = []
+        for msg in messages:
+            role = str(msg.get("role") or "user")
+            if role == "system":
+                txt = str(msg.get("content") or "")
+                if txt:
+                    sys_parts.append(txt)
+            elif role == "user":
+                items.append(
+                    {
+                        "type": "message",
+                        "role": "user",
+                        "content": [{"type": "input_text", "text": str(msg.get("content") or "")}],
+                    }
+                )
+            elif role == "assistant":
+                content = msg.get("content")
+                if isinstance(content, str) and content:
+                    items.append(
+                        {
+                            "type": "message",
+                            "role": "assistant",
+                            "content": [{"type": "output_text", "text": content}],
+                        }
+                    )
+                for idx, tc in enumerate(msg.get("tool_calls") or []):
+                    tc_id, tc_name, tc_args = _extract_tool_call_fields(tc, f"call_{idx}")
+                    items.append(
+                        {
+                            "type": "function_call",
+                            "call_id": tc_id,
+                            "name": tc_name,
+                            "arguments": json.dumps(tc_args, ensure_ascii=False),
+                        }
+                    )
+            elif role == "tool":
+                items.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": str(msg.get("tool_call_id") or ""),
+                        "output": _stringify_tool_content(msg.get("content")),
+                    }
+                )
+            else:
+                items.append(
+                    {
+                        "type": "message",
+                        "role": role,
+                        "content": [{"type": "input_text", "text": _stringify_tool_content(msg.get("content"))}],
+                    }
+                )
+        return "\n\n".join(p for p in sys_parts if p), items
+
+    @staticmethod
+    def _extract_usage(raw_usage: Any) -> dict[str, int]:
+        usage: dict[str, int] = {}
+        if not isinstance(raw_usage, dict):
+            return usage
+        if isinstance(raw_usage.get("input_tokens"), int):
+            usage["prompt_tokens"] = raw_usage["input_tokens"]
+        elif isinstance(raw_usage.get("prompt_tokens"), int):
+            usage["prompt_tokens"] = raw_usage["prompt_tokens"]
+        if isinstance(raw_usage.get("output_tokens"), int):
+            usage["completion_tokens"] = raw_usage["output_tokens"]
+        elif isinstance(raw_usage.get("completion_tokens"), int):
+            usage["completion_tokens"] = raw_usage["completion_tokens"]
+        if isinstance(raw_usage.get("total_tokens"), int):
+            usage["total_tokens"] = raw_usage["total_tokens"]
+        elif "prompt_tokens" in usage and "completion_tokens" in usage:
+            usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
+        return usage
+
+    @staticmethod
+    def _extract_reasoning_text(item: dict[str, Any]) -> str:
+        parts: list[str] = []
+        for s in item.get("summary") or []:
+            if isinstance(s, dict) and isinstance(s.get("text"), str) and s["text"]:
+                parts.append(s["text"])
+            elif isinstance(s, str) and s:
+                parts.append(s)
+        content = item.get("content")
+        if isinstance(content, list):
+            for c in content:
+                if isinstance(c, dict) and isinstance(c.get("text"), str) and c["text"]:
+                    parts.append(c["text"])
+                elif isinstance(c, str) and c:
+                    parts.append(c)
+        elif isinstance(content, str) and content:
+            parts.append(content)
+        return "".join(parts)
+
+    def _parse_json_response(self, data: dict[str, Any]) -> LlmResponse:
+        if data.get("error"):
+            err = data["error"]
+            msg = err.get("message") if isinstance(err, dict) else str(err)
+            raise LlmError(f"{self.provider_name} responses error: {msg}")
+
+        splitter = _ThinkTagSplitter()
+        reasoning_parts: list[str] = []
+        tool_calls: list[ToolCall] = []
+
+        for item in data.get("output") or []:
+            if not isinstance(item, dict):
+                continue
+            itype = str(item.get("type") or "")
+            if itype == "message":
+                for part in item.get("content") or []:
+                    if isinstance(part, dict):
+                        if part.get("type") in ("output_text", "text", None) and isinstance(part.get("text"), str):
+                            splitter.feed(part["text"])
+                    elif isinstance(part, str) and part:
+                        splitter.feed(part)
+            elif itype == "reasoning":
+                r_txt = self._extract_reasoning_text(item)
+                if r_txt:
+                    reasoning_parts.append(r_txt)
+            elif itype == "function_call":
+                tc_id = str(item.get("call_id") or item.get("id") or f"call_{len(tool_calls)}")
+                tc_name = str(item.get("name") or "")
+                args = _parse_json_arguments(item.get("arguments"), provider_name=self.provider_name, tool_name=tc_name)
+                tool_calls.append(ToolCall(id=tc_id, name=tc_name, arguments=args))
+
+        splitter.finish()
+        text = splitter.text
+        tag_reasoning = splitter.reasoning
+        if not text and isinstance(data.get("output_text"), str) and data["output_text"]:
+            top_splitter = _ThinkTagSplitter()
+            top_splitter.feed(data["output_text"])
+            top_splitter.finish()
+            text = top_splitter.text
+            if top_splitter.reasoning:
+                tag_reasoning = f"{tag_reasoning}{top_splitter.reasoning}"
+
+        explicit_reasoning = "".join(reasoning_parts)
+        if explicit_reasoning and tag_reasoning:
+            sep = "" if explicit_reasoning.endswith("\n") else "\n"
+            reasoning = f"{explicit_reasoning}{sep}{tag_reasoning}"
+        else:
+            reasoning = explicit_reasoning or tag_reasoning
+
+        status = str(data.get("status") or "").lower()
+        finish_reason = "tool_calls" if tool_calls else ("length" if status == "incomplete" else "stop")
+        return LlmResponse(
+            text=text,
+            tool_calls=tool_calls,
+            finish_reason=finish_reason,
+            usage=self._extract_usage(data.get("usage")),
+            model=str(data.get("model") or self.model),
+            provider=self.provider_name,
+            reasoning=reasoning,
+        )
+
+    def _complete_streaming(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: dict[str, str],
+        on_text_delta: Callable[[str], None] | None = None,
+        on_reasoning_delta: Callable[[str], None] | None = None,
+    ) -> LlmResponse:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        fc_by_key: dict[str, dict[str, Any]] = {}
+        fc_order: list[str] = []
+        finalized_tool_calls: list[ToolCall] = []
+        seen_fc_keys: set[str] = set()
+        usage: dict[str, int] = {}
+        status = ""
+        model_name = self.model
+        current_event = ""
+
+        def _emit_text(delta: str) -> None:
+            if not delta:
+                return
+            text_parts.append(delta)
+            if on_text_delta is not None:
+                on_text_delta(delta)
+
+        def _emit_reasoning(delta: str) -> None:
+            if not delta:
+                return
+            reasoning_parts.append(delta)
+            if on_reasoning_delta is not None:
+                on_reasoning_delta(delta)
+
+        splitter = _ThinkTagSplitter(on_text=_emit_text, on_reasoning=_emit_reasoning)
+
+        def _ensure_fc(key: str, item: dict[str, Any] | None = None) -> dict[str, Any]:
+            acc = fc_by_key.get(key)
+            if acc is None:
+                acc = {"id": "", "call_id": "", "name": "", "args_parts": [], "done_args": None}
+                fc_by_key[key] = acc
+                fc_order.append(key)
+            if item:
+                if item.get("id"):
+                    acc["id"] = str(item["id"])
+                if item.get("call_id"):
+                    acc["call_id"] = str(item["call_id"])
+                if item.get("name"):
+                    acc["name"] = str(item["name"])
+            return acc
+
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp, self._track_response(resp):
+                content_type = (resp.headers.get("Content-Type") or "").lower()
+                if "application/json" in content_type and "text/event-stream" not in content_type:
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    parsed = json.loads(raw)
+                    result = self._parse_json_response(parsed)
+                    if on_reasoning_delta is not None and result.reasoning:
+                        on_reasoning_delta(result.reasoning)
+                    if on_text_delta is not None and result.text:
+                        on_text_delta(result.text)
+                    return result
+
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        current_event = ""
+                        continue
+                    if line.startswith(":"):
+                        continue
+                    if line.startswith("event:"):
+                        current_event = line[6:].strip()
+                        continue
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError as exc:
+                        raise LlmError(f"{self.provider_name} SSE chunk invalid JSON: {exc} ({data_str[:200]})") from exc
+
+                    ev_type = str(chunk.get("type") or current_event or "")
+                    if ev_type in ("response.failed", "error"):
+                        err_obj = chunk.get("error") or (chunk.get("response") or {}).get("error") or chunk
+                        msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+                        raise LlmError(f"{self.provider_name} SSE error: {msg}")
+
+                    if ev_type in ("response.created", "response.in_progress"):
+                        resp_obj = chunk.get("response") or {}
+                        if resp_obj.get("model"):
+                            model_name = str(resp_obj["model"])
+                    elif ev_type == "response.output_text.delta":
+                        delta = chunk.get("delta")
+                        if isinstance(delta, str) and delta:
+                            splitter.feed(delta)
+                    elif ev_type in (
+                        "response.reasoning_summary_text.delta",
+                        "response.reasoning_text.delta",
+                        "response.reasoning.delta",
+                    ):
+                        delta = chunk.get("delta")
+                        if isinstance(delta, str) and delta:
+                            _emit_reasoning(delta)
+                    elif ev_type == "response.output_item.added":
+                        item = chunk.get("item") or {}
+                        if item.get("type") == "function_call":
+                            key = str(item.get("id") or chunk.get("item_id") or chunk.get("output_index") or len(fc_order))
+                            _ensure_fc(key, item)
+                    elif ev_type == "response.function_call_arguments.delta":
+                        key = str(chunk.get("item_id") or chunk.get("output_index") or "0")
+                        acc = _ensure_fc(key)
+                        delta = chunk.get("delta")
+                        if isinstance(delta, str) and delta:
+                            acc["args_parts"].append(delta)
+                    elif ev_type == "response.function_call_arguments.done":
+                        key = str(chunk.get("item_id") or chunk.get("output_index") or "0")
+                        acc = _ensure_fc(key)
+                        if isinstance(chunk.get("arguments"), str):
+                            acc["done_args"] = chunk["arguments"]
+                    elif ev_type == "response.output_item.done":
+                        item = chunk.get("item") or {}
+                        itype = str(item.get("type") or "")
+                        if itype == "function_call":
+                            key = str(item.get("id") or chunk.get("item_id") or chunk.get("output_index") or len(fc_order))
+                            acc = _ensure_fc(key, item)
+                            if item.get("arguments") is not None:
+                                acc["done_args"] = item["arguments"]
+                            tc_id = str(acc["call_id"] or acc["id"] or f"call_{len(finalized_tool_calls)}")
+                            tc_name = str(acc["name"] or "")
+                            raw_args = acc["done_args"] if acc["done_args"] is not None else "".join(acc["args_parts"])
+                            args = _parse_json_arguments(raw_args, provider_name=self.provider_name, tool_name=tc_name)
+                            finalized_tool_calls.append(ToolCall(id=tc_id, name=tc_name, arguments=args))
+                            seen_fc_keys.add(key)
+                        elif itype == "message" and not text_parts:
+                            for part in item.get("content") or []:
+                                if isinstance(part, dict) and isinstance(part.get("text"), str) and part["text"]:
+                                    splitter.feed(part["text"])
+                        elif itype == "reasoning" and not reasoning_parts:
+                            r_txt = self._extract_reasoning_text(item)
+                            if r_txt:
+                                _emit_reasoning(r_txt)
+                    elif ev_type in ("response.completed", "response.incomplete"):
+                        resp_obj = chunk.get("response") or {}
+                        if resp_obj.get("model"):
+                            model_name = str(resp_obj["model"])
+                        if resp_obj.get("status"):
+                            status = str(resp_obj["status"]).lower()
+                        if resp_obj.get("usage"):
+                            usage = self._extract_usage(resp_obj["usage"])
+                        if resp_obj.get("output") and not text_parts and not finalized_tool_calls and not fc_order:
+                            fallback = self._parse_json_response(resp_obj)
+                            if fallback.reasoning and not reasoning_parts:
+                                _emit_reasoning(fallback.reasoning)
+                            if fallback.text:
+                                _emit_text(fallback.text)
+                            finalized_tool_calls.extend(fallback.tool_calls)
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace").strip()
+            except Exception:
+                pass
+            detail = err_body or str(exc.reason)
+            raise LlmError(f"{self.provider_name} HTTP {exc.code} from {url}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise LlmError(f"{self.provider_name} streaming request failed ({url}): {exc}") from exc
+
+        splitter.finish()
+        for key in fc_order:
+            if key in seen_fc_keys:
+                continue
+            acc = fc_by_key[key]
+            tc_id = str(acc["call_id"] or acc["id"] or f"call_{len(finalized_tool_calls)}")
+            tc_name = str(acc["name"] or "")
+            raw_args = acc["done_args"] if acc["done_args"] is not None else "".join(acc["args_parts"])
+            args = _parse_json_arguments(raw_args, provider_name=self.provider_name, tool_name=tc_name)
+            finalized_tool_calls.append(ToolCall(id=tc_id, name=tc_name, arguments=args))
+
+        finish_reason = "tool_calls" if finalized_tool_calls else ("length" if status == "incomplete" else "stop")
+        return LlmResponse(
+            text="".join(text_parts),
+            tool_calls=finalized_tool_calls,
+            finish_reason=finish_reason,
+            usage=usage,
+            model=model_name,
+            provider=self.provider_name,
+            reasoning="".join(reasoning_parts),
+        )
+
+    def complete(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        system: str = "",
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 4096,
+        on_text_delta: Callable[[str], None] | None = None,
+        on_reasoning_delta: Callable[[str], None] | None = None,
+    ) -> LlmResponse:
+        del temperature
+        url = f"{self.base_url}/responses"
+        stream_requested = on_text_delta is not None or on_reasoning_delta is not None
+        headers: dict[str, str] = {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream, application/json" if stream_requested else "application/json",
+        }
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = _merge_headers(headers, self.extra_headers)
+
+        instructions, input_items = self._build_input(messages, system)
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "input": input_items,
+            "max_output_tokens": max(16, int(max_tokens)),
+            "store": False,
+        }
+        if instructions:
+            payload["instructions"] = instructions
+        if tools:
+            flat_tools: list[dict[str, Any]] = []
+            for t in tools:
+                norm = _normalize_tool_schema(t)
+                flat_tools.append(
+                    {
+                        "type": "function",
+                        "name": norm["name"],
+                        "description": norm["description"],
+                        "parameters": norm["parameters"],
+                    }
+                )
+            payload["tools"] = flat_tools
+
+        if stream_requested:
+            payload["stream"] = True
+            return self._complete_streaming(
+                url,
+                payload,
+                headers,
+                on_text_delta=on_text_delta,
+                on_reasoning_delta=on_reasoning_delta,
+            )
+
+        data = _http_post_json(
+            url,
+            payload,
+            headers,
+            timeout_s=self.timeout_s,
+            provider_name=self.provider_name,
+            track_response=self._track_response,
+        )
         return self._parse_json_response(data)
 
 
@@ -643,21 +1275,27 @@ class AnthropicProvider(LlmProvider):
     def __init__(
         self,
         *,
+        provider_name: str = "anthropic",
         model: str | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
         timeout_s: float = 120.0,
         thinking_budget: int = 0,
+        extra_headers: dict[str, str] | str | None = None,
     ) -> None:
-        self.provider_name = "anthropic"
+        self.provider_name = provider_name.lower()
+        self.api_format = "anthropic"
         self.model = model or self.DEFAULT_MODEL
         self.api_key = api_key or ""
-        raw_base = (base_url or self.DEFAULT_BASE_URL).rstrip("/")
-        if raw_base.endswith("/v1"):
-            raw_base = raw_base[:-3]
+        raw_base = (base_url or self.DEFAULT_BASE_URL).strip().rstrip("/")
+        for suffix in ("/v1/messages", "/messages", "/v1"):
+            if raw_base.endswith(suffix):
+                raw_base = raw_base[: -len(suffix)].rstrip("/")
+                break
         self.base_url = raw_base
         self.timeout_s = float(timeout_s)
         self.thinking_budget = max(0, int(thinking_budget))
+        self.extra_headers = _normalize_extra_headers(extra_headers)
 
     def _build_messages(self, messages: list[dict[str, Any]], system: str) -> tuple[str, list[dict[str, Any]]]:
         sys_parts: list[str] = [system] if system else []
@@ -812,7 +1450,7 @@ class AnthropicProvider(LlmProvider):
         current_event = ""
 
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp, self._track_response(resp):
                 content_type = (resp.headers.get("Content-Type") or "").lower()
                 if "application/json" in content_type and "text/event-stream" not in content_type:
                     raw = resp.read().decode("utf-8", errors="replace")
@@ -991,12 +1629,14 @@ class AnthropicProvider(LlmProvider):
     ) -> LlmResponse:
         url = f"{self.base_url}/v1/messages"
         stream_requested = on_text_delta is not None or on_reasoning_delta is not None
-        headers = {
+        headers: dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream, application/json" if stream_requested else "application/json",
-            "x-api-key": self.api_key,
             "anthropic-version": self.ANTHROPIC_VERSION,
         }
+        if self.api_key:
+            headers["x-api-key"] = self.api_key
+        headers = _merge_headers(headers, self.extra_headers)
         merged_system, anth_messages = self._build_messages(messages, system)
         payload: dict[str, Any] = {
             "model": self.model,
@@ -1033,7 +1673,14 @@ class AnthropicProvider(LlmProvider):
                 on_reasoning_delta=on_reasoning_delta,
             )
 
-        data = _http_post_json(url, payload, headers, timeout_s=self.timeout_s, provider_name=self.provider_name)
+        data = _http_post_json(
+            url,
+            payload,
+            headers,
+            timeout_s=self.timeout_s,
+            provider_name=self.provider_name,
+            track_response=self._track_response,
+        )
         result = self._parse_json_response(data)
         if on_reasoning_delta is not None and result.reasoning:
             on_reasoning_delta(result.reasoning)
@@ -1056,19 +1703,25 @@ class GeminiProvider(LlmProvider):
     def __init__(
         self,
         *,
+        provider_name: str = "gemini",
         model: str | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
         timeout_s: float = 120.0,
+        extra_headers: dict[str, str] | str | None = None,
     ) -> None:
-        self.provider_name = "gemini"
+        self.provider_name = provider_name.lower()
+        self.api_format = "gemini"
         self.model = model or self.DEFAULT_MODEL
         self.api_key = api_key or ""
-        raw_base = (base_url or self.DEFAULT_BASE_URL).rstrip("/")
-        if raw_base.endswith("/v1beta"):
-            raw_base = raw_base[:-7]
+        raw_base = (base_url or self.DEFAULT_BASE_URL).strip().rstrip("/")
+        for suffix in ("/v1beta/models", "/v1beta"):
+            if raw_base.endswith(suffix):
+                raw_base = raw_base[: -len(suffix)].rstrip("/")
+                break
         self.base_url = raw_base
         self.timeout_s = float(timeout_s)
+        self.extra_headers = _normalize_extra_headers(extra_headers)
 
     def _build_contents(self, messages: list[dict[str, Any]], system: str) -> tuple[str, list[dict[str, Any]]]:
         sys_parts: list[str] = [system] if system else []
@@ -1207,7 +1860,7 @@ class GeminiProvider(LlmProvider):
         model_name = self.model
 
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp, self._track_response(resp):
                 content_type = (resp.headers.get("Content-Type") or "").lower()
                 if "application/json" in content_type and "text/event-stream" not in content_type:
                     raw = resp.read().decode("utf-8", errors="replace")
@@ -1321,11 +1974,13 @@ class GeminiProvider(LlmProvider):
 
         if on_text_delta is not None:
             url = f"{self.base_url}/v1beta/models/{self.model}:streamGenerateContent?alt=sse"
-            headers = {
+            headers: dict[str, str] = {
                 "Content-Type": "application/json",
                 "Accept": "text/event-stream, application/json",
-                "x-goog-api-key": self.api_key,
             }
+            if self.api_key:
+                headers["x-goog-api-key"] = self.api_key
+            headers = _merge_headers(headers, self.extra_headers)
             return self._complete_streaming(
                 url,
                 payload,
@@ -1337,9 +1992,18 @@ class GeminiProvider(LlmProvider):
         url = f"{self.base_url}/v1beta/models/{self.model}:generateContent"
         headers = {
             "Content-Type": "application/json",
-            "x-goog-api-key": self.api_key,
         }
-        data = _http_post_json(url, payload, headers, timeout_s=self.timeout_s, provider_name=self.provider_name)
+        if self.api_key:
+            headers["x-goog-api-key"] = self.api_key
+        headers = _merge_headers(headers, self.extra_headers)
+        data = _http_post_json(
+            url,
+            payload,
+            headers,
+            timeout_s=self.timeout_s,
+            provider_name=self.provider_name,
+            track_response=self._track_response,
+        )
         result = self._parse_json_response(data)
         if on_reasoning_delta is not None and result.reasoning:
             on_reasoning_delta(result.reasoning)
@@ -1368,6 +2032,9 @@ class MockLlmProvider(LlmProvider):
         stream_chunk_delay_s: float = 0.0,
     ) -> None:
         self.provider_name = provider_name
+        self.api_format = "mock"
+        self.base_url = ""
+        self.extra_headers: dict[str, str] = {}
         self.model = model
         self._callback = responses if callable(responses) else None
         self._queue: deque[LlmResponse] = deque(responses) if isinstance(responses, list) else deque()
@@ -1432,6 +2099,43 @@ class MockLlmProvider(LlmProvider):
         return resp
 
 
+class UnconfiguredLlmProvider(LlmProvider):
+    """尚未配置 API 密钥或第三方端点的待命占位 Provider（保障硬件工具与本地命令可离线使用）。"""
+
+    configured: bool = False
+
+    def __init__(
+        self,
+        *,
+        provider_name: str = "unconfigured",
+        model: str = "",
+        reason: str = "",
+        base_url: str = "",
+        api_format: str = "openai",
+    ) -> None:
+        self.configured = False
+        self.provider_name = (provider_name or "unconfigured").strip().lower() or "unconfigured"
+        self.model = (model or "").strip()
+        self.reason = (reason or "").strip() or "No AI model API configured yet."
+        self.base_url = (base_url or "").strip().rstrip("/")
+        self.api_format = (api_format or "openai").strip().lower() or "openai"
+        self.extra_headers: dict[str, str] = {}
+
+    def complete(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        system: str = "",
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 4096,
+        on_text_delta: Callable[[str], None] | None = None,
+        on_reasoning_delta: Callable[[str], None] | None = None,
+    ) -> LlmResponse:
+        del messages, system, tools, temperature, max_tokens, on_text_delta, on_reasoning_delta
+        raise LlmError(f"AI model not configured: {self.reason}")
+
+
 # ---------------------------------------------------------------------------
 # 工厂函数与配置优先级解析
 # ---------------------------------------------------------------------------
@@ -1480,6 +2184,8 @@ def create_provider(
     model: str | None = None,
     api_key: str | None = None,
     base_url: str | None = None,
+    api_format: str | None = None,
+    extra_headers: dict[str, str] | str | None = None,
     timeout_s: float = 120.0,
     project_dir: str | None = None,
     thinking_budget: int | None = None,
@@ -1488,7 +2194,8 @@ def create_provider(
 
     优先级：
         显式入参 > `<project_dir>/mcu-harness.toml` `[agent]` > `~/.config/mcu-harness/agent.toml` `[agent]`
-        > 环境变量 (`MCU_AGENT_PROVIDER`, `MCU_AGENT_MODEL`, `MCU_AGENT_BASE_URL`, `MCU_AGENT_API_KEY`)
+        > 环境变量 (`MCU_AGENT_PROVIDER`, `MCU_AGENT_MODEL`, `MCU_AGENT_BASE_URL`, `MCU_AGENT_API_KEY`,
+          `MCU_AGENT_API_FORMAT`, `MCU_AGENT_EXTRA_HEADERS`)
         > 厂商默认 preset（及厂商标准 API Key 环境变量）。
     """
     proj_sec: dict[str, Any] = {}
@@ -1532,6 +2239,17 @@ def create_provider(
         user_sec.get("api_key"),
         os.environ.get("MCU_AGENT_API_KEY"),
     )
+    eff_api_format = _pick_first_str(
+        api_format,
+        proj_sec.get("api_format"),
+        user_sec.get("api_format"),
+        os.environ.get("MCU_AGENT_API_FORMAT"),
+        "openai",
+    )
+    eff_api_format = _normalize_api_format(eff_api_format)
+    if eff_provider == "custom" and eff_api_format == "openai" and (eff_base_url or "").strip().rstrip("/").endswith("/responses"):
+        eff_api_format = "openai_responses"
+
     eff_thinking_budget = _pick_first_int(
         thinking_budget,
         proj_sec.get("thinking_budget"),
@@ -1540,8 +2258,61 @@ def create_provider(
         default=0,
     )
 
+    eff_extra_headers: dict[str, str] = {}
+    for layer in (
+        os.environ.get("MCU_AGENT_EXTRA_HEADERS"),
+        user_sec.get("extra_headers"),
+        proj_sec.get("extra_headers"),
+        extra_headers,
+    ):
+        if layer is not None and layer != "" and layer != {}:
+            eff_extra_headers = _merge_headers(eff_extra_headers, _normalize_extra_headers(layer))
+
     if eff_provider == "mock":
         return MockLlmProvider(model=eff_model or "mock-model")
+
+    if eff_provider == "custom":
+        validated_url = _validate_http_base_url(eff_base_url, provider_name="custom")
+        if eff_api_format not in VALID_API_FORMATS:
+            raise LlmError(
+                f"Unsupported api_format {eff_api_format!r} (supported: {', '.join(VALID_API_FORMATS)})"
+            )
+        if eff_api_format == "anthropic":
+            return AnthropicProvider(
+                provider_name="custom",
+                model=eff_model or "default",
+                api_key=eff_api_key,
+                base_url=validated_url,
+                timeout_s=timeout_s,
+                thinking_budget=eff_thinking_budget,
+                extra_headers=eff_extra_headers,
+            )
+        if eff_api_format == "gemini":
+            return GeminiProvider(
+                provider_name="custom",
+                model=eff_model or "default",
+                api_key=eff_api_key,
+                base_url=validated_url,
+                timeout_s=timeout_s,
+                extra_headers=eff_extra_headers,
+            )
+        if eff_api_format == "openai_responses":
+            return OpenAIResponsesProvider(
+                provider_name="custom",
+                model=eff_model or "default",
+                api_key=eff_api_key,
+                base_url=validated_url,
+                timeout_s=timeout_s,
+                extra_headers=eff_extra_headers,
+            )
+        return OpenAICompatProvider(
+            provider_name="custom",
+            model=eff_model or "default",
+            api_key=eff_api_key,
+            base_url=validated_url,
+            timeout_s=timeout_s,
+            extra_headers=eff_extra_headers,
+        )
 
     if eff_provider == "anthropic":
         if not eff_api_key:
@@ -1556,6 +2327,7 @@ def create_provider(
             base_url=eff_base_url,
             timeout_s=timeout_s,
             thinking_budget=eff_thinking_budget,
+            extra_headers=eff_extra_headers,
         )
 
     if eff_provider == "gemini":
@@ -1570,6 +2342,7 @@ def create_provider(
             api_key=eff_api_key,
             base_url=eff_base_url,
             timeout_s=timeout_s,
+            extra_headers=eff_extra_headers,
         )
 
     if eff_provider in OPENAI_COMPAT_PRESETS:
@@ -1582,13 +2355,103 @@ def create_provider(
                 f"Missing API key for provider {eff_provider!r}: "
                 f"set {env_key_name}, MCU_AGENT_API_KEY, or [agent].api_key"
             )
+        if eff_api_format == "openai_responses":
+            return OpenAIResponsesProvider(
+                provider_name=eff_provider,
+                model=eff_model,
+                api_key=eff_api_key,
+                base_url=eff_base_url,
+                timeout_s=timeout_s,
+                extra_headers=eff_extra_headers,
+            )
         return OpenAICompatProvider(
             provider_name=eff_provider,
             model=eff_model,
             api_key=eff_api_key,
             base_url=eff_base_url,
             timeout_s=timeout_s,
+            extra_headers=eff_extra_headers,
         )
 
-    supported = ", ".join(sorted([*OPENAI_COMPAT_PRESETS.keys(), "anthropic", "gemini", "mock"]))
+    supported = ", ".join(sorted([*OPENAI_COMPAT_PRESETS.keys(), "anthropic", "gemini", "custom", "mock"]))
     raise LlmError(f"Unknown LLM provider {eff_provider!r} (supported: {supported})")
+
+
+def list_provider_models(
+    provider: str | None = None,
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    api_format: str | None = None,
+    extra_headers: dict[str, str] | str | None = None,
+    timeout_s: float = 15.0,
+    project_dir: str | None = None,
+) -> list[str]:
+    """查询配置端点支持的可用模型 ID 列表（支持 OpenAI / Anthropic / Gemini 兼容接口）。"""
+    prov = create_provider(
+        provider,
+        model="default",
+        api_key=api_key,
+        base_url=base_url,
+        api_format=api_format,
+        extra_headers=extra_headers,
+        timeout_s=timeout_s,
+        project_dir=project_dir,
+    )
+    if isinstance(prov, MockLlmProvider):
+        return ["mock-model"]
+
+    extra = getattr(prov, "extra_headers", {})
+    if isinstance(prov, (OpenAICompatProvider, OpenAIResponsesProvider)):
+        url = f"{prov.base_url}/models"
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if prov.api_key:
+            headers["Authorization"] = f"Bearer {prov.api_key}"
+        headers = _merge_headers(headers, extra)
+        data = _http_get_json(url, headers, timeout_s=timeout_s, provider_name=prov.provider_name)
+        raw_items = data.get("data", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        models = [
+            str(item.get("id") if isinstance(item, dict) else item).strip()
+            for item in raw_items
+            if (isinstance(item, dict) and item.get("id")) or isinstance(item, str)
+        ]
+        return sorted({m for m in models if m})
+
+    if isinstance(prov, AnthropicProvider):
+        url = f"{prov.base_url}/v1/models"
+        headers = {
+            "Accept": "application/json",
+            "anthropic-version": prov.ANTHROPIC_VERSION,
+        }
+        if prov.api_key:
+            headers["x-api-key"] = prov.api_key
+        headers = _merge_headers(headers, extra)
+        data = _http_get_json(url, headers, timeout_s=timeout_s, provider_name=prov.provider_name)
+        raw_items = data.get("data", []) if isinstance(data, dict) else []
+        models = [
+            str(item.get("id") or "").strip()
+            for item in raw_items
+            if isinstance(item, dict) and item.get("id")
+        ]
+        return sorted({m for m in models if m})
+
+    if isinstance(prov, GeminiProvider):
+        url = f"{prov.base_url}/v1beta/models"
+        headers = {"Accept": "application/json"}
+        if prov.api_key:
+            headers["x-goog-api-key"] = prov.api_key
+        headers = _merge_headers(headers, extra)
+        data = _http_get_json(url, headers, timeout_s=timeout_s, provider_name=prov.provider_name)
+        raw_items = data.get("models", []) if isinstance(data, dict) else []
+        models = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if name.startswith("models/"):
+                name = name[len("models/") :]
+            if name:
+                models.append(name)
+        return sorted({m for m in models if m})
+
+    return []

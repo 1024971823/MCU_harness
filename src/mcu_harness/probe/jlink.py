@@ -9,10 +9,12 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from .base import DebugProbe, FlashResult, ProbeError, ProbeInfo, ResetResult
@@ -117,12 +119,24 @@ def _discover_jlink_dll(explicit_path: str | os.PathLike | None = None) -> str |
         if found:
             candidates.append(Path(found).resolve().parent)
 
-    for opt_dir in (Path("/opt/SEGGER/JLink"), Path("/opt/SEGGER")):
+    for opt_dir in (
+        Path("/opt/SEGGER/JLink"),
+        Path("/opt/SEGGER"),
+        Path.home() / ".local" / "opt" / "SEGGER",
+    ):
         if opt_dir.is_dir():
             candidates.append(opt_dir)
             for sub in sorted(opt_dir.glob("JLink*"), reverse=True):
                 if sub.is_dir():
                     candidates.append(sub)
+
+    for sys_dir in (
+        Path("/usr/lib"),
+        Path("/usr/lib/x86_64-linux-gnu"),
+        Path("/usr/local/lib"),
+    ):
+        if sys_dir.is_dir():
+            candidates.append(sys_dir)
 
     for directory in candidates:
         exact = directory / "libjlinkarm.so"
@@ -134,11 +148,348 @@ def _discover_jlink_dll(explicit_path: str | os.PathLike | None = None) -> str |
     return None
 
 
+class _JLinkHwStatus(ctypes.Structure):
+    _fields_ = [
+        ("VTarget", ctypes.c_uint16),
+        ("tck", ctypes.c_uint8),
+        ("tdi", ctypes.c_uint8),
+        ("tdo", ctypes.c_uint8),
+        ("tms", ctypes.c_uint8),
+        ("tres", ctypes.c_uint8),
+        ("trst", ctypes.c_uint8),
+    ]
+
+
+class _JLinkRttStartDesc(ctypes.Structure):
+    _fields_ = [
+        ("ConfigBlockAddress", ctypes.c_uint32),
+        ("Dummy0", ctypes.c_uint32),
+        ("Dummy1", ctypes.c_uint32),
+        ("Dummy2", ctypes.c_uint32),
+    ]
+
+
+class _CtypesJLink:
+    """Zero-dependency ctypes adapter over libjlinkarm.so matching pylink.JLink used by JLinkProbe."""
+
+    def __init__(self, lib: ctypes.CDLL) -> None:
+        self._dll = lib
+        self._chip_name = ""
+        self._opened_flag = False
+        self._connected_flag = False
+
+    def _fn(self, name: str, argtypes: list[Any] | None = None, restype: Any = ctypes.c_int) -> Any:
+        func = getattr(self._dll, name)
+        if argtypes is not None:
+            func.argtypes = argtypes
+        func.restype = restype
+        return func
+
+    def open(self, serial_no: int | None = None) -> None:
+        if serial_no is not None:
+            sel = self._fn("JLINKARM_EMU_SelectByUSBSN", [ctypes.c_uint32], ctypes.c_int)
+            rc = sel(int(serial_no))
+            if rc < 0:
+                raise RuntimeError(f"J-Link USB serial {serial_no} not found (rc={rc})")
+
+        err_msg: bytes | None = None
+        if hasattr(self._dll, "JLINKARM_OpenEx"):
+            open_ex = self._fn("JLINKARM_OpenEx", [ctypes.c_void_p, ctypes.c_void_p], ctypes.c_char_p)
+            err_msg = open_ex(None, None)
+        else:
+            open_fn = self._fn("JLINKARM_Open", [], ctypes.c_char_p)
+            err_msg = open_fn()
+
+        if err_msg:
+            msg = err_msg.decode("utf-8", errors="replace").strip()
+            if msg:
+                raise RuntimeError(msg)
+        self._opened_flag = True
+
+    def set_tif(self, interface: int) -> None:
+        fn = self._fn("JLINKARM_TIF_Select", [ctypes.c_int], ctypes.c_int)
+        rc = fn(int(interface))
+        if rc < 0:
+            raise RuntimeError(f"JLINKARM_TIF_Select({interface}) failed (rc={rc})")
+
+    def _read_hw_vtarget_mv(self) -> int | None:
+        fn_name = "JLINKARM_GetHWStatus" if hasattr(self._dll, "JLINKARM_GetHWStatus") else (
+            "JLINK_GetHWStatus" if hasattr(self._dll, "JLINK_GetHWStatus") else None
+        )
+        if not fn_name:
+            return None
+        try:
+            st = _JLinkHwStatus()
+            fn = self._fn(fn_name, [ctypes.POINTER(_JLinkHwStatus)], ctypes.c_int)
+            if fn(ctypes.byref(st)) >= 0:
+                return int(st.VTarget)
+        except Exception:
+            pass
+        return None
+
+    def connect(self, chip_name: str, speed: int | str = "auto") -> None:
+        self._chip_name = str(chip_name)
+        exec_fn = self._fn("JLINKARM_ExecCommand", [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int], ctypes.c_int)
+        err_buf = ctypes.create_string_buffer(512)
+        cmd_rc = exec_fn(f"Device = {self._chip_name}".encode("utf-8"), err_buf, len(err_buf))
+        err_text = err_buf.value.decode("utf-8", errors="replace").strip()
+        if cmd_rc < 0 or err_text:
+            raise RuntimeError(err_text or f"ExecCommand('Device = {self._chip_name}') failed (rc={cmd_rc})")
+
+        spd_khz = 0 if str(speed).lower() == "auto" else int(speed)
+        set_spd = self._fn("JLINKARM_SetSpeed", [ctypes.c_uint32], None)
+        set_spd(spd_khz)
+
+        conn_fn = self._fn("JLINKARM_Connect", [], ctypes.c_int)
+        rc = conn_fn()
+        if rc < 0:
+            vtarget_mv = self._read_hw_vtarget_mv()
+            sn = self.serial_number
+            sn_part = f", J-Link SN={sn}" if sn else ""
+            if vtarget_mv is not None and vtarget_mv < 1000:
+                raise RuntimeError(
+                    f"J-Link probe opened{sn_part}, but target VTarget={vtarget_mv / 1000.0:.2f}V (< 1.0V). "
+                    "Check target board power and SWD/VTref cable."
+                )
+            vt_part = f", VTarget={vtarget_mv / 1000.0:.2f}V" if vtarget_mv is not None else ""
+            raise RuntimeError(
+                f"J-Link probe opened{sn_part}{vt_part}, but failed to connect to target core {self._chip_name!r} (rc={rc}). "
+                "Verify SWDIO/SWCLK/GND/VTref wiring and target device name."
+            )
+        self._connected_flag = True
+
+    def close(self) -> None:
+        try:
+            if self._opened_flag and hasattr(self._dll, "JLINKARM_Close"):
+                fn = self._fn("JLINKARM_Close", [], None)
+                fn()
+        finally:
+            self._connected_flag = False
+            self._opened_flag = False
+
+    def opened(self) -> bool:
+        if hasattr(self._dll, "JLINKARM_IsOpen"):
+            try:
+                return bool(self._fn("JLINKARM_IsOpen", [], ctypes.c_int)())
+            except Exception:
+                pass
+        return self._opened_flag
+
+    def connected(self) -> bool:
+        if hasattr(self._dll, "JLINKARM_IsConnected"):
+            try:
+                return bool(self._fn("JLINKARM_IsConnected", [], ctypes.c_int)())
+            except Exception:
+                pass
+        return self._connected_flag
+
+    @property
+    def serial_number(self) -> int:
+        if hasattr(self._dll, "JLINKARM_GetSN"):
+            try:
+                return int(self._fn("JLINKARM_GetSN", [], ctypes.c_int)())
+            except Exception:
+                return 0
+        return 0
+
+    @property
+    def speed(self) -> int:
+        if hasattr(self._dll, "JLINKARM_GetSpeed"):
+            try:
+                return int(self._fn("JLINKARM_GetSpeed", [], ctypes.c_int)())
+            except Exception:
+                return 0
+        return 0
+
+    def core_id(self) -> int:
+        return int(self._fn("JLINKARM_GetId", [], ctypes.c_uint32)())
+
+    def core_name(self) -> str:
+        if hasattr(self._dll, "JLINKARM_Core2CoreName"):
+            try:
+                buf = ctypes.create_string_buffer(128)
+                fn = self._fn("JLINKARM_Core2CoreName", [ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32], None)
+                fn(self.core_id(), buf, len(buf))
+                name = buf.value.decode("utf-8", errors="replace").strip()
+                if name and name.lower() != "unspecified":
+                    return name
+            except Exception:
+                pass
+        return self._chip_name or "Cortex-M"
+
+    def halted(self) -> bool:
+        rc = self._fn("JLINKARM_IsHalted", [], ctypes.c_int)()
+        if rc < 0:
+            raise RuntimeError(f"JLINKARM_IsHalted failed (rc={rc})")
+        return rc == 1
+
+    def halt(self) -> bool:
+        rc = self._fn("JLINKARM_Halt", [], ctypes.c_int)()
+        if rc != 0:
+            raise RuntimeError(f"JLINKARM_Halt failed (rc={rc})")
+        return True
+
+    def go(self) -> None:
+        self._fn("JLINKARM_Go", [], None)()
+
+    def reset(self, ms: int = 0, halt: bool = True) -> None:
+        del ms
+        if not halt and hasattr(self._dll, "JLINKARM_ResetNoHalt"):
+            rc = self._fn("JLINKARM_ResetNoHalt", [], ctypes.c_int)()
+            if rc < 0:
+                raise RuntimeError(f"JLINKARM_ResetNoHalt failed (rc={rc})")
+            return
+        rc = self._fn("JLINKARM_Reset", [], ctypes.c_int)()
+        if rc < 0:
+            raise RuntimeError(f"JLINKARM_Reset failed (rc={rc})")
+        if not halt and self.halted():
+            self.go()
+
+    def memory_read32(self, addr: int, count: int) -> list[int]:
+        buf = (ctypes.c_uint32 * count)()
+        status = (ctypes.c_uint8 * count)()
+        fn = self._fn(
+            "JLINKARM_ReadMemU32",
+            [ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint8)],
+            ctypes.c_int,
+        )
+        rc = fn(addr, count, buf, status)
+        if rc < 0:
+            raise RuntimeError(f"JLINKARM_ReadMemU32(0x{addr:08X}, {count}) failed (rc={rc})")
+        return [int(buf[i]) for i in range(count)]
+
+    def memory_read16(self, addr: int, count: int) -> list[int]:
+        buf = (ctypes.c_uint16 * count)()
+        status = (ctypes.c_uint8 * count)()
+        fn = self._fn(
+            "JLINKARM_ReadMemU16",
+            [ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint16), ctypes.POINTER(ctypes.c_uint8)],
+            ctypes.c_int,
+        )
+        rc = fn(addr, count, buf, status)
+        if rc < 0:
+            raise RuntimeError(f"JLINKARM_ReadMemU16(0x{addr:08X}, {count}) failed (rc={rc})")
+        return [int(buf[i]) for i in range(count)]
+
+    def memory_read8(self, addr: int, count: int) -> list[int]:
+        buf = (ctypes.c_uint8 * count)()
+        fn = self._fn(
+            "JLINKARM_ReadMem",
+            [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p],
+            ctypes.c_int,
+        )
+        rc = fn(addr, count, buf)
+        if rc < 0:
+            raise RuntimeError(f"JLINKARM_ReadMem(0x{addr:08X}, {count}) failed (rc={rc})")
+        return [int(buf[i]) for i in range(count)]
+
+    def memory_write32(self, addr: int, values: list[int]) -> None:
+        fn = self._fn("JLINKARM_WriteU32", [ctypes.c_uint32, ctypes.c_uint32], ctypes.c_int)
+        for idx, val in enumerate(values):
+            rc = fn(addr + idx * 4, int(val) & 0xFFFFFFFF)
+            if rc < 0:
+                raise RuntimeError(f"JLINKARM_WriteU32(0x{addr + idx * 4:08X}) failed (rc={rc})")
+
+    def memory_write16(self, addr: int, values: list[int]) -> None:
+        fn = self._fn("JLINKARM_WriteU16", [ctypes.c_uint32, ctypes.c_uint16], ctypes.c_int)
+        for idx, val in enumerate(values):
+            rc = fn(addr + idx * 2, int(val) & 0xFFFF)
+            if rc < 0:
+                raise RuntimeError(f"JLINKARM_WriteU16(0x{addr + idx * 2:08X}) failed (rc={rc})")
+
+    def memory_write8(self, addr: int, values: list[int]) -> None:
+        raw = bytes(int(v) & 0xFF for v in values)
+        buf = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
+        fn = self._fn("JLINKARM_WriteMem", [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p], ctypes.c_int)
+        rc = fn(addr, len(raw), buf)
+        if rc < 0:
+            raise RuntimeError(f"JLINKARM_WriteMem(0x{addr:08X}, {len(raw)}) failed (rc={rc})")
+
+    def register_list(self) -> list[int]:
+        buf = (ctypes.c_uint32 * 256)()
+        fn = self._fn("JLINKARM_GetRegisterList", [ctypes.POINTER(ctypes.c_uint32), ctypes.c_int], ctypes.c_int)
+        count = fn(buf, 256)
+        if count < 0:
+            raise RuntimeError(f"JLINKARM_GetRegisterList failed (rc={count})")
+        return [int(buf[i]) for i in range(min(count, 256))]
+
+    def register_name(self, reg_idx: int) -> str:
+        fn = self._fn("JLINKARM_GetRegisterName", [ctypes.c_uint32], ctypes.c_char_p)
+        raw = fn(int(reg_idx))
+        return raw.decode("utf-8", errors="replace") if raw else ""
+
+    def register_read(self, reg_idx: int) -> int:
+        fn = self._fn("JLINKARM_ReadReg", [ctypes.c_uint32], ctypes.c_uint32)
+        return int(fn(int(reg_idx)))
+
+    def flash_file(self, path: str, addr: int = 0) -> int:
+        dl_name = "JLINK_DownloadFile" if hasattr(self._dll, "JLINK_DownloadFile") else "JLINKARM_DownloadFile"
+        fn = self._fn(dl_name, [ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int)
+        rc = fn(path.encode("utf-8"), int(addr))
+        if rc < 0:
+            raise RuntimeError(f"{dl_name} failed (rc={rc})")
+        return int(rc)
+
+    def rtt_start(self, block_address: int | None = None) -> None:
+        ctrl = self._fn("JLINK_RTTERMINAL_Control", [ctypes.c_uint32, ctypes.c_void_p], ctypes.c_int)
+        if block_address is not None:
+            desc = _JLinkRttStartDesc(ConfigBlockAddress=int(block_address))
+            rc = ctrl(0, ctypes.byref(desc))
+        else:
+            rc = ctrl(0, None)
+        if rc < 0:
+            raise RuntimeError(f"JLINK_RTTERMINAL_Control(START) failed (rc={rc})")
+
+    def rtt_stop(self) -> None:
+        ctrl = self._fn("JLINK_RTTERMINAL_Control", [ctypes.c_uint32, ctypes.c_void_p], ctypes.c_int)
+        ctrl(1, None)
+
+    def rtt_read(self, channel: int, max_bytes: int) -> bytes:
+        buf = (ctypes.c_uint8 * max_bytes)()
+        fn = self._fn(
+            "JLINK_RTTERMINAL_Read",
+            [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32],
+            ctypes.c_int,
+        )
+        n = fn(int(channel), buf, int(max_bytes))
+        if n < 0:
+            raise RuntimeError(f"JLINK_RTTERMINAL_Read(ch={channel}) failed (rc={n})")
+        return bytes(buf[:n])
+
+    def rtt_write(self, channel: int, data: list[int]) -> int:
+        raw = bytes(int(b) & 0xFF for b in data)
+        buf = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
+        fn = self._fn(
+            "JLINK_RTTERMINAL_Write",
+            [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32],
+            ctypes.c_int,
+        )
+        n = fn(int(channel), buf, len(raw))
+        if n < 0:
+            raise RuntimeError(f"JLINK_RTTERMINAL_Write(ch={channel}) failed (rc={n})")
+        return int(n)
+
+
+_CtypesPyLinkShim = SimpleNamespace(
+    JLink=_CtypesJLink,
+    enums=SimpleNamespace(JLinkInterfaces=SimpleNamespace(JTAG=0, SWD=1)),
+)
+
+
 def _load_pylink_library(dll_path: str | None = None):
     try:
         import pylink
-    except ImportError as e:
-        raise ProbeError("pylink-square is not installed (run: pip install pylink-square)") from e
+    except ImportError:
+        discovered = _discover_jlink_dll(dll_path)
+        if not discovered:
+            raise ProbeError(
+                "Could not find SEGGER J-Link shared library (libjlinkarm.so) and pylink-square is not installed. "
+                "Install SEGGER J-Link Software Pack, set MCU_HARNESS_JLINK_LIB, or run: pip install pylink-square."
+            )
+        try:
+            return _CtypesPyLinkShim, ctypes.CDLL(discovered)
+        except Exception as exc:
+            raise ProbeError(f"Failed to load J-Link library {discovered}: {exc}") from exc
 
     discovered = _discover_jlink_dll(dll_path)
     if discovered:

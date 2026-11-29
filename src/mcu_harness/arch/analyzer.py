@@ -1063,6 +1063,8 @@ def _check_isr_call_graph(
                         reported.add(rep_key)
                         full_chain = (*chain, callee_name)
                         chain_str = " -> ".join(full_chain)
+                        source_file = sf_by_rel.get(cur_fn.file)
+                        layer_rule = source_file.layer_rule if source_file is not None else None
                         violations.append(
                             ArchViolation(
                                 category="isr_unsafe_call",
@@ -1070,11 +1072,7 @@ def _check_isr_call_graph(
                                 file=cur_fn.file,
                                 line=call_line,
                                 symbol=callee_name,
-                                layer=(
-                                    sf_by_rel[cur_fn.file].layer_rule.name
-                                    if cur_fn.file in sf_by_rel and sf_by_rel[cur_fn.file].layer_rule
-                                    else None
-                                ),
+                                layer=layer_rule.name if layer_rule is not None else None,
                                 call_chain=full_chain,
                                 message=(
                                     f"ISR unsafe call to blocking/non-reentrant API '{callee_name}' "

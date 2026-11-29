@@ -21,9 +21,12 @@ from mcu_harness.agent.llm import (
     LlmResponse,
     MockLlmProvider,
     OpenAICompatProvider,
+    OpenAIResponsesProvider,
     ToolCall,
+    UnconfiguredLlmProvider,
     _ThinkTagSplitter,
     create_provider,
+    list_provider_models,
 )
 from mcu_harness.agent.registry import ToolContext, build_default_registry
 from mcu_harness.agent.workspace_tools import (
@@ -51,6 +54,21 @@ def _start_local_http_server(state: _MockHttpState) -> tuple[ThreadingHTTPServer
     class _Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             del format, args
+
+        def do_GET(self) -> None:  # noqa: N802
+            req_record = {
+                "method": "GET",
+                "path": self.path,
+                "headers": {k.lower(): v for k, v in self.headers.items()},
+                "body": {},
+            }
+            state.requests.append(req_record)
+            status, resp_headers, resp_bytes = state.handler_fn(req_record)
+            self.send_response(status)
+            for hk, hv in resp_headers.items():
+                self.send_header(hk, hv)
+            self.end_headers()
+            self.wfile.write(resp_bytes)
 
         def do_POST(self) -> None:  # noqa: N802
             length = int(self.headers.get("Content-Length", "0"))
@@ -793,6 +811,298 @@ class TestLlmProvidersAndFactory(unittest.TestCase):
                 ("text", "45"),
             ],
         )
+
+    def test_custom_provider_protocols_headers_keyless_url_normalization_and_list_models(self) -> None:
+        state = _MockHttpState()
+
+        def handle(req: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
+            path = req["path"]
+            if path == "/gateway/v1/models":
+                return 200, {"Content-Type": "application/json"}, json.dumps(
+                    {"data": [{"id": "qwen-max"}, {"id": "deepseek-v3"}]}
+                ).encode("utf-8")
+            if path == "/gateway/v1/chat/completions":
+                return 200, {"Content-Type": "application/json"}, json.dumps(
+                    {"model": "deepseek-v3", "choices": [{"finish_reason": "stop", "message": {"content": "OAI OK"}}]}
+                ).encode("utf-8")
+            if path == "/claude-proxy/v1/models":
+                return 200, {"Content-Type": "application/json"}, json.dumps(
+                    {"data": [{"id": "claude-custom-4"}]}
+                ).encode("utf-8")
+            if path == "/claude-proxy/v1/messages":
+                return 200, {"Content-Type": "application/json"}, json.dumps(
+                    {"model": "claude-custom-4", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Anth OK"}]}
+                ).encode("utf-8")
+            if path == "/gem-proxy/v1beta/models":
+                return 200, {"Content-Type": "application/json"}, json.dumps(
+                    {"models": [{"name": "models/gemini-custom-pro"}]}
+                ).encode("utf-8")
+            if path.startswith("/gem-proxy/v1beta/models/") and path.endswith(":generateContent"):
+                return 200, {"Content-Type": "application/json"}, json.dumps(
+                    {"modelVersion": "gemini-custom-pro", "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "Gem OK"}]}}]}
+                ).encode("utf-8")
+            return 404, {"Content-Type": "application/json"}, json.dumps({"error": path}).encode("utf-8")
+
+        state.handler_fn = handle
+        server, base = _start_local_http_server(state)
+        try:
+            # Validation errors for custom provider + standby UnconfiguredLlmProvider
+            standby = UnconfiguredLlmProvider(provider_name="openai", reason="Missing API key")
+            self.assertFalse(standby.configured)
+            self.assertEqual(standby.provider_name, "openai")
+            with self.assertRaises(LlmError) as ctx_sb:
+                standby.complete([{"role": "user", "content": "hi"}])
+            self.assertIn("AI model not configured", str(ctx_sb.exception))
+
+            with self.assertRaises(LlmError):
+                create_provider("custom", api_key="k")  # missing base_url
+            with self.assertRaises(LlmError):
+                create_provider("custom", base_url="ftp://invalid.local")
+            with self.assertRaises(LlmError):
+                create_provider("custom", base_url=f"{base}/gateway/v1", api_format="xml")
+            with self.assertRaises(LlmError):
+                create_provider("custom", base_url=f"{base}/gateway/v1", extra_headers="BadHeaderWithoutColon")
+
+            # 1. OpenAI-compatible custom endpoint with full /chat/completions pasted + keyless + extra_headers
+            p_oai = create_provider(
+                "custom",
+                model="deepseek-v3",
+                base_url=f"{base}/gateway/v1/chat/completions/",
+                api_format="openai",
+                extra_headers="X-Relay-Tenant: team-alpha\n# comment\nX-Trace: 123",
+            )
+            self.assertEqual(p_oai.provider_name, "custom")
+            self.assertEqual(getattr(p_oai, "api_format"), "openai")
+            r_oai = p_oai.complete([{"role": "user", "content": "hi"}])
+            self.assertEqual(r_oai.text, "OAI OK")
+            req_oai = state.requests[-1]
+            self.assertEqual(req_oai["path"], "/gateway/v1/chat/completions")
+            self.assertNotIn("authorization", req_oai["headers"])
+            self.assertEqual(req_oai["headers"]["x-relay-tenant"], "team-alpha")
+            self.assertEqual(req_oai["headers"]["x-trace"], "123")
+
+            models_oai = list_provider_models(
+                "custom",
+                base_url=f"{base}/gateway/v1/chat/completions",
+                api_format="openai",
+                extra_headers={"X-Relay-Tenant": "team-alpha"},
+            )
+            self.assertEqual(models_oai, ["deepseek-v3", "qwen-max"])
+
+            # 2. Anthropic-compatible custom endpoint with /v1/messages pasted + JSON headers
+            p_anth = create_provider(
+                "custom",
+                model="claude-custom-4",
+                base_url=f"{base}/claude-proxy/v1/messages",
+                api_format="anthropic",
+                api_key="anth-gw-secret",
+                extra_headers='{"X-Gateway-Role": "firmware"}',
+            )
+            self.assertIsInstance(p_anth, AnthropicProvider)
+            self.assertEqual(p_anth.provider_name, "custom")
+            r_anth = p_anth.complete([{"role": "user", "content": "hi"}])
+            self.assertEqual(r_anth.text, "Anth OK")
+            req_anth = state.requests[-1]
+            self.assertEqual(req_anth["headers"]["x-api-key"], "anth-gw-secret")
+            self.assertEqual(req_anth["headers"]["x-gateway-role"], "firmware")
+
+            models_anth = list_provider_models(
+                "custom",
+                base_url=f"{base}/claude-proxy/v1",
+                api_format="anthropic",
+                api_key="anth-gw-secret",
+            )
+            self.assertEqual(models_anth, ["claude-custom-4"])
+
+            # 3. Gemini-compatible custom endpoint with /v1beta/models pasted
+            p_gem = create_provider(
+                "custom",
+                model="gemini-custom-pro",
+                base_url=f"{base}/gem-proxy/v1beta/models",
+                api_format="gemini",
+                api_key="gem-gw-key",
+            )
+            self.assertIsInstance(p_gem, GeminiProvider)
+            r_gem = p_gem.complete([{"role": "user", "content": "hi"}])
+            self.assertEqual(r_gem.text, "Gem OK")
+            models_gem = list_provider_models(
+                "custom",
+                base_url=f"{base}/gem-proxy",
+                api_format="gemini",
+                api_key="gem-gw-key",
+            )
+            self.assertEqual(models_gem, ["gemini-custom-pro"])
+
+            # 4. TOML + env precedence for custom provider, api_format, and [agent.extra_headers]
+            with tempfile.TemporaryDirectory() as tmp:
+                proj = Path(tmp) / "proj"
+                proj.mkdir()
+                fake_home = Path(tmp) / "home"
+                fake_home.mkdir()
+                (proj / "mcu-harness.toml").write_text(
+                    "[agent]\n"
+                    'provider = "custom"\n'
+                    'api_format = "anthropic"\n'
+                    f'base_url = "{base}/claude-proxy"\n'
+                    'model = "claude-custom-4"\n'
+                    'api_key = "toml-key"\n'
+                    "[agent.extra_headers]\n"
+                    '"X-Env-One" = "from-toml"\n',
+                    encoding="utf-8",
+                )
+                env_patch = {
+                    "MCU_AGENT_EXTRA_HEADERS": '{"X-Env-One": "from-env", "X-Env-Two": "kept"}',
+                }
+                with mock.patch.dict(os.environ, env_patch, clear=False), mock.patch.object(
+                    Path, "home", return_value=fake_home
+                ):
+                    p_toml = create_provider(project_dir=str(proj))
+                    self.assertIsInstance(p_toml, AnthropicProvider)
+                    self.assertEqual(p_toml.provider_name, "custom")
+                    self.assertEqual(getattr(p_toml, "extra_headers"), {"X-Env-One": "from-toml", "X-Env-Two": "kept"})
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_openai_responses_provider_json_streaming_tools_and_factory(self) -> None:
+        state = _MockHttpState()
+        server, base = _start_local_http_server(state)
+        try:
+            # 1. URL 规范化（含裸域名自动补 /v1、去除 /responses 或 /chat/completions 后缀）
+            p_bare = OpenAIResponsesProvider(provider_name="custom", base_url="https://relay.example.com", model="gpt-5-codex")
+            self.assertEqual(p_bare.base_url, "https://relay.example.com/v1")
+            self.assertEqual(p_bare.api_format, "openai_responses")
+
+            p_strip_resp = OpenAIResponsesProvider(provider_name="custom", base_url=f"{base}/v1/responses", model="gpt-5-codex")
+            self.assertEqual(p_strip_resp.base_url, f"{base}/v1")
+
+            p_strip_chat = OpenAIResponsesProvider(provider_name="custom", base_url=f"{base}/proxy/v1/chat/completions", model="gpt-5-codex")
+            self.assertEqual(p_strip_chat.base_url, f"{base}/proxy/v1")
+
+            # 2. create_provider 支持 api_format="openai_responses" 与 /responses URL 自动识别，且 list_provider_models 兼容
+            p_auto = create_provider("custom", base_url=f"{base}/v1/responses", model="gpt-5-codex", api_key="k-resp")
+            self.assertIsInstance(p_auto, OpenAIResponsesProvider)
+
+            state.handler_fn = lambda req: (
+                200,
+                {"Content-Type": "application/json"},
+                json.dumps({"data": [{"id": "gpt-5-codex"}, {"id": "gpt-4.1"}]}).encode("utf-8"),
+            )
+            models = list_provider_models("custom", base_url=base, api_key="k-resp", api_format="openai_responses")
+            self.assertEqual(models, ["gpt-4.1", "gpt-5-codex"])
+            self.assertEqual(state.requests[-1]["path"], "/v1/models")
+
+            # 3. 非流式 JSON 响应（instructions / input / tools / reasoning / function_call / usage / max_output_tokens >= 16）
+            def _json_handler(req: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
+                return (
+                    200,
+                    {"Content-Type": "application/json"},
+                    json.dumps(
+                        {
+                            "id": "resp_1",
+                            "model": "gpt-5-codex",
+                            "status": "completed",
+                            "output": [
+                                {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Checking clock"}]},
+                                {
+                                    "type": "function_call",
+                                    "call_id": "fc_1",
+                                    "name": "read_memory",
+                                    "arguments": '{"address": "0xE000ED00", "count": 1}',
+                                },
+                                {
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "content": [{"type": "output_text", "text": "Ready to inspect."}],
+                                },
+                            ],
+                            "usage": {"input_tokens": 21, "output_tokens": 9, "total_tokens": 30},
+                        }
+                    ).encode("utf-8"),
+                )
+
+            state.handler_fn = _json_handler
+            prov = create_provider("custom", base_url=base, model="gpt-5-codex", api_key="k-resp", api_format="openai_responses")
+            resp = prov.complete(
+                [
+                    {"role": "user", "content": "Inspect CPUID"},
+                    {"role": "assistant", "content": "", "tool_calls": [{"id": "prev_1", "name": "probe_info", "arguments": {}}]},
+                    {"role": "tool", "tool_call_id": "prev_1", "content": {"connected": True}},
+                ],
+                system="Be concise",
+                tools=[{"name": "read_memory", "description": "Read u32", "parameters": {"type": "object", "properties": {}}}],
+                max_tokens=4,
+            )
+            last_req = state.requests[-1]
+            self.assertEqual(last_req["path"], "/v1/responses")
+            self.assertEqual(last_req["body"]["instructions"], "Be concise")
+            self.assertEqual(last_req["body"]["max_output_tokens"], 16)
+            self.assertFalse(last_req["body"]["store"])
+            self.assertEqual(last_req["body"]["tools"][0]["type"], "function")
+            self.assertEqual(last_req["body"]["tools"][0]["name"], "read_memory")
+            self.assertEqual([it["type"] for it in last_req["body"]["input"]], ["message", "function_call", "function_call_output"])
+            self.assertEqual(resp.reasoning, "Checking clock")
+            self.assertEqual(resp.text, "Ready to inspect.")
+            self.assertEqual(len(resp.tool_calls), 1)
+            self.assertEqual(resp.tool_calls[0].id, "fc_1")
+            self.assertEqual(resp.tool_calls[0].name, "read_memory")
+            self.assertEqual(resp.tool_calls[0].arguments, {"address": "0xE000ED00", "count": 1})
+            self.assertEqual(resp.finish_reason, "tool_calls")
+            self.assertEqual(resp.usage, {"prompt_tokens": 21, "completion_tokens": 9, "total_tokens": 30})
+
+            # 4. SSE 流式响应（reasoning_summary_text.delta / output_text.delta / function_call_arguments.delta / response.completed）
+            sse_events = [
+                ("response.created", {"type": "response.created", "response": {"model": "gpt-5-codex"}}),
+                ("response.reasoning_summary_text.delta", {"type": "response.reasoning_summary_text.delta", "delta": "Step 1: "}),
+                ("response.reasoning_summary_text.delta", {"type": "response.reasoning_summary_text.delta", "delta": "halt"}),
+                ("response.output_text.delta", {"type": "response.output_text.delta", "delta": "Hello "}),
+                ("response.output_text.delta", {"type": "response.output_text.delta", "delta": "MCU"}),
+                (
+                    "response.output_item.added",
+                    {"type": "response.output_item.added", "item": {"id": "item_1", "type": "function_call", "call_id": "fc_stream_1", "name": "halt_cpu"}},
+                ),
+                ("response.function_call_arguments.delta", {"type": "response.function_call_arguments.delta", "item_id": "item_1", "delta": "{}"}),
+                (
+                    "response.output_item.done",
+                    {"type": "response.output_item.done", "item": {"id": "item_1", "type": "function_call", "call_id": "fc_stream_1", "name": "halt_cpu", "arguments": "{}"}},
+                ),
+                (
+                    "response.completed",
+                    {"type": "response.completed", "response": {"model": "gpt-5-codex", "status": "completed", "usage": {"input_tokens": 11, "output_tokens": 7}}},
+                ),
+            ]
+            sse_payload = "".join(f"event: {ev}\ndata: {json.dumps(obj)}\n\n" for ev, obj in sse_events).encode("utf-8")
+            state.handler_fn = lambda req: (200, {"Content-Type": "text/event-stream"}, sse_payload)
+
+            streamed_text: list[str] = []
+            streamed_reason: list[str] = []
+            resp_sse = prov.complete(
+                [{"role": "user", "content": "Halt"}],
+                on_text_delta=streamed_text.append,
+                on_reasoning_delta=streamed_reason.append,
+            )
+            self.assertEqual("".join(streamed_reason), "Step 1: halt")
+            self.assertEqual("".join(streamed_text), "Hello MCU")
+            self.assertEqual(resp_sse.text, "Hello MCU")
+            self.assertEqual(resp_sse.reasoning, "Step 1: halt")
+            self.assertEqual(len(resp_sse.tool_calls), 1)
+            self.assertEqual(resp_sse.tool_calls[0].id, "fc_stream_1")
+            self.assertEqual(resp_sse.tool_calls[0].name, "halt_cpu")
+            self.assertEqual(resp_sse.usage, {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18})
+
+            # 5. 流式请求返回 application/json 时自动回退解析
+            state.handler_fn = lambda req: (
+                200,
+                {"Content-Type": "application/json"},
+                json.dumps({"model": "gpt-5-codex", "status": "completed", "output_text": "JSON fallback OK", "usage": {"input_tokens": 3, "output_tokens": 2}}).encode("utf-8"),
+            )
+            fb_text: list[str] = []
+            resp_fb = prov.complete([{"role": "user", "content": "Ping"}], on_text_delta=fb_text.append)
+            self.assertEqual(fb_text, ["JSON fallback OK"])
+            self.assertEqual(resp_fb.text, "JSON fallback OK")
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class TestWorkspaceTools(unittest.TestCase):

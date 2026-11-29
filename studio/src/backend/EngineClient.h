@@ -23,6 +23,8 @@ public:
         QString provider;
         QString model;
         QString baseUrl;
+        QString apiFormat;
+        QString extraHeaders;
         QString apiKey;
         QString mode = QStringLiteral("interactive");
         bool mockLlm = false;

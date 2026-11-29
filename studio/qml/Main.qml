@@ -38,7 +38,9 @@ ApplicationWindow {
     readonly property alias updateDialog: updateDlg
     readonly property alias crashReportDialog: crashDlg
     readonly property alias aboutDialog: aboutDlg
+    readonly property alias aiConnectDialog: aiConnectDlg
     readonly property alias settingsPage: settingsPg
+    readonly property alias chatPage: chatPg
 
     onThreadsVisibleChanged: {
         if (Settings.threadsPanelVisible !== threadsVisible) {
@@ -55,6 +57,12 @@ ApplicationWindow {
     onActivePluginChanged: {
         if (Settings.activePlugin !== activePlugin) {
             Settings.setActivePlugin(activePlugin)
+        }
+    }
+
+    onActivePageChanged: {
+        if (Theme.animationsEnabled) {
+            pageEnterAnim.restart()
         }
     }
 
@@ -105,22 +113,6 @@ ApplicationWindow {
         }
     }
 
-    function handlePluginBarClick(id) {
-        if (pluginMaximized) {
-            if (activePlugin === id) {
-                restorePlugin()
-            } else {
-                activePlugin = id
-            }
-            return
-        }
-        if (pluginPanelVisible && activePlugin === id) {
-            pluginPanelVisible = false
-        } else {
-            openPlugin(id)
-        }
-    }
-
     function maximizePlugin() {
         if (activePage !== 5) {
             _preMaximizePage = activePage
@@ -156,6 +148,11 @@ ApplicationWindow {
             if (!AppInfo.screenshotMode && (Workbench.pendingApprovalsCount || 0) > 0 && !approvalDlg.opened) {
                 approvalDlg.demoOverride = null
                 approvalDlg.open()
+            }
+        }
+        function onAiSetupRequired(reason) {
+            if (!AppInfo.screenshotMode && !aiConnectDlg.opened) {
+                aiConnectDlg.openWithTab("api", reason || "")
             }
         }
     }
@@ -235,7 +232,9 @@ ApplicationWindow {
         sequence: "Escape"
         context: Qt.ApplicationShortcut
         onActivated: {
-            if (cmdPalette.opened) cmdPalette.close()
+            if (bootOverlay.active) bootOverlay.skip()
+            else if (cmdPalette.opened) cmdPalette.close()
+            else if (aiConnectDlg.opened) aiConnectDlg.close()
             else if (aboutDlg.opened) aboutDlg.close()
             else if (licenseDlg.opened) licenseDlg.close()
             else if (updateDlg.opened) updateDlg.close()
@@ -277,19 +276,37 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
+        // Codex Desktop 3-Zone Workspace: Unified Sidebar + Main Canvas + Inspector Drawer
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
 
-            NavRail {
+            // Zone 1: Unified Codex × Rhine Lab Sidebar
+            ThreadsPanel {
                 Layout.fillHeight: true
+                sidebarOpen: win.threadsVisible
                 activePage: win.activePage
                 pendingApprovalsCount: Workbench.pendingApprovalsCount || 0
                 onPageSelected: function(idx) { win.openPage(idx) }
+                onCollapseRequested: win.threadsVisible = false
+                onNewChatRequested: {
+                    Workbench.newSession()
+                    win.openPage(0)
+                    win.showToast(qsTr("Started a new chat"), "info")
+                }
+                onLoadSessionRequested: function(sid) {
+                    Workbench.loadSession(sid)
+                    win.openPage(0)
+                }
+                onOpenProbeRequested: win.openPlugin("probe")
+                onOpenSettingsRequested: win.openPage(4)
                 onOpenLicenseRequested: licenseDlg.open()
+                onOpenProjectRequested: projectFolderDlg.open()
+                onToastRequested: function(msg, lvl) { win.showToast(msg, lvl) }
             }
 
+            // Zone 2 + Zone 3 Container
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -304,6 +321,7 @@ ApplicationWindow {
                     onToggleThreadsRequested: win.threadsVisible = !win.threadsVisible
                     onTogglePluginPanelRequested: win.togglePluginPanel()
                     onOpenCommandPaletteRequested: cmdPalette.openPalette()
+                    onOpenAiConnectRequested: function(tab) { aiConnectDlg.openWithTab(tab, "") }
                 }
 
                 RowLayout {
@@ -311,132 +329,145 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     spacing: 0
 
-                    ThreadsPanel {
-                        Layout.fillHeight: true
-                        visible: win.activePage === 0 && win.threadsVisible
-                        onNewChatRequested: {
-                            Workbench.newSession()
-                            win.openPage(0)
-                            win.showToast(qsTr("Started a new chat"), "info")
-                        }
-                        onLoadSessionRequested: function(sid) {
-                            Workbench.loadSession(sid)
-                            win.openPage(0)
-                        }
-                        onOpenProbeRequested: win.openPlugin("probe")
-                    }
-
-                    StackLayout {
+                    // Main Page Stack with smooth Rhine slide/fade transition
+                    Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        currentIndex: win.activePage
+                        clip: true
 
-                        // 0: Chat
-                        ChatPage {
-                            id: chatPg
-                            onOpenSettingsRequested: function(section) {
-                                win.openPage(4)
-                                if (section) settingsPg.activeSection = section
+                        ParallelAnimation {
+                            id: pageEnterAnim
+                            NumberAnimation {
+                                target: pageStack
+                                property: "opacity"
+                                from: 0.72; to: 1.0
+                                duration: 180; easing.type: Theme.easingType
                             }
-                            onOpenApprovalRequested: {
-                                approvalDlg.demoOverride = null
-                                approvalDlg.open()
-                            }
-                            onOpenPluginRequested: function(pluginId) {
-                                win.openPlugin(pluginId)
-                            }
-                        }
-
-                        // 1: Skills
-                        SkillsPage {
-                            onRunSkillRequested: function(cmd) {
-                                win.openPage(0)
-                                chatPg.insertSkill(cmd)
-                                chatPg.focusComposer()
+                            NumberAnimation {
+                                target: pageTranslate
+                                property: "y"
+                                from: 8; to: 0
+                                duration: 180; easing.type: Theme.easingType
                             }
                         }
 
-                        // 2: Plugins
-                        PluginsPage {
-                            onOpenPluginRequested: function(pluginId) {
-                                win.openPlugin(pluginId)
+                        StackLayout {
+                            id: pageStack
+                            anchors.fill: parent
+                            currentIndex: win.activePage
+                            transform: Translate { id: pageTranslate; y: 0 }
+
+                            // 0: Chat
+                            ChatPage {
+                                id: chatPg
+                                onOpenSettingsRequested: function(section) {
+                                    win.openPage(4)
+                                    if (section) settingsPg.activeSection = section
+                                }
+                                onOpenApprovalRequested: {
+                                    approvalDlg.demoOverride = null
+                                    approvalDlg.open()
+                                }
+                                onOpenPluginRequested: function(pluginId) {
+                                    win.openPlugin(pluginId)
+                                }
+                                onOpenAiConnectRequested: function(tab, reason) {
+                                    aiConnectDlg.openWithTab(tab, reason)
+                                }
                             }
-                        }
 
-                        // 3: History
-                        HistoryPage {
-                            onSessionOpened: win.openPage(0)
-                        }
+                            // 1: Skills
+                            SkillsPage {
+                                onRunSkillRequested: function(cmd) {
+                                    win.openPage(0)
+                                    chatPg.insertSkill(cmd)
+                                    chatPg.focusComposer()
+                                }
+                                onOpenAiConnectRequested: function(tab) {
+                                    aiConnectDlg.openWithTab(tab, "")
+                                }
+                            }
 
-                        // 4: Settings
-                        SettingsPage {
-                            id: settingsPg
-                            onOpenLicenseRequested: licenseDlg.open()
-                            onOpenUpdateRequested: updateDlg.open()
-                            onOpenAboutRequested: aboutDlg.open()
-                            onOpenToast: function(msg, lvl) { win.showToast(msg, lvl) }
-                        }
+                            // 2: Plugins
+                            PluginsPage {
+                                onOpenPluginRequested: function(pluginId) {
+                                    win.openPlugin(pluginId)
+                                }
+                            }
 
-                        // 5: Maximized Plugin View
-                        Item {
-                            id: maximizedPluginPage
-                            readonly property var maxMeta: PluginRegistry.byId(win.activePlugin) || PluginRegistry.plugins[0]
+                            // 3: History
+                            HistoryPage {
+                                onSessionOpened: win.openPage(0)
+                                onToastRequested: function(msg, lvl) { win.showToast(msg, lvl) }
+                            }
 
-                            ColumnLayout {
-                                anchors.fill: parent
-                                spacing: 0
+                            // 4: Settings
+                            SettingsPage {
+                                id: settingsPg
+                                onOpenLicenseRequested: licenseDlg.open()
+                                onOpenUpdateRequested: updateDlg.open()
+                                onOpenAboutRequested: aboutDlg.open()
+                                onOpenAiConnectRequested: function(tab) {
+                                    aiConnectDlg.openWithTab(tab, "")
+                                }
+                                onOpenToast: function(msg, lvl) { win.showToast(msg, lvl) }
+                            }
 
-                                PanelHeader {
-                                    Layout.fillWidth: true
-                                    icon: maximizedPluginPage.maxMeta ? maximizedPluginPage.maxMeta.icon : Icons.cpu
-                                    hue: maximizedPluginPage.maxMeta ? maximizedPluginPage.maxMeta.hue : Theme.hueAmber
-                                    title: maximizedPluginPage.maxMeta ? maximizedPluginPage.maxMeta.name : qsTr("Plugin")
-                                    maximizable: true
-                                    maximized: true
-                                    closable: true
-                                    onMaximizeRequested: win.restorePlugin()
-                                    onCloseRequested: {
-                                        win.restorePlugin()
-                                        win.pluginPanelVisible = false
+                            // 5: Maximized Plugin View
+                            Item {
+                                id: maximizedPluginPage
+                                readonly property var maxMeta: PluginRegistry.byId(win.activePlugin) || PluginRegistry.plugins[0]
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+
+                                    PanelHeader {
+                                        Layout.fillWidth: true
+                                        icon: maximizedPluginPage.maxMeta ? maximizedPluginPage.maxMeta.icon : Icons.cpu
+                                        hue: maximizedPluginPage.maxMeta ? maximizedPluginPage.maxMeta.hue : Theme.hueAmber
+                                        title: maximizedPluginPage.maxMeta ? maximizedPluginPage.maxMeta.name : qsTr("Plugin")
+                                        maximizable: true
+                                        maximized: true
+                                        closable: true
+                                        onMaximizeRequested: win.restorePlugin()
+                                        onCloseRequested: {
+                                            win.restorePlugin()
+                                            win.pluginPanelVisible = false
+                                        }
+                                    }
+
+                                    Loader {
+                                        id: maxPluginLoader
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        active: win.activePage === 5 && win.pluginMaximized && win.activePlugin.length > 0
+                                        sourceComponent: win.maxComponentForPlugin(win.activePlugin)
                                     }
                                 }
 
-                                Loader {
-                                    id: maxPluginLoader
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    active: win.activePage === 5 && win.pluginMaximized && win.activePlugin.length > 0
-                                    sourceComponent: win.maxComponentForPlugin(win.activePlugin)
-                                }
-                            }
-
-                            Connections {
-                                target: maxPluginLoader.item
-                                ignoreUnknownSignals: true
-                                function onToastRequested(msg, level) {
-                                    win.showToast(msg, level)
+                                Connections {
+                                    target: maxPluginLoader.item
+                                    ignoreUnknownSignals: true
+                                    function onToastRequested(msg, level) {
+                                        win.showToast(msg, level)
+                                    }
                                 }
                             }
                         }
                     }
 
+                    // Zone 3: Slide-over Hardware & Telemetry Inspector Drawer
                     PluginPanel {
                         Layout.fillHeight: true
                         activePlugin: win.activePlugin
                         panelOpen: win.pluginPanelVisible && !win.pluginMaximized && win.activePage !== 5
+                        onPluginSelected: function(pluginId) { win.openPlugin(pluginId) }
                         onMaximizeRequested: win.maximizePlugin()
                         onCloseRequested: win.pluginPanelVisible = false
                         onToastRequested: function(msg, level) { win.showToast(msg, level) }
                     }
                 }
-            }
-
-            PluginBar {
-                Layout.fillHeight: true
-                activePlugin: win.activePlugin
-                pluginPanelVisible: win.pluginPanelVisible || win.pluginMaximized
-                onPluginClicked: function(pluginId) { win.handlePluginBarClick(pluginId) }
-                onOpenPluginsPageRequested: win.openPage(2)
             }
         }
 
@@ -453,6 +484,9 @@ ApplicationWindow {
             }
             onOpenLicenseDialog: licenseDlg.open()
             onOpenUpdateDialog: updateDlg.open()
+            onOpenAiConnectRequested: function(tab) {
+                aiConnectDlg.openWithTab(tab, "")
+            }
         }
     }
 
@@ -479,6 +513,7 @@ ApplicationWindow {
             else if (actionId === "openProject") projectFolderDlg.open()
             else if (actionId === "refresh") Workbench.refreshSnapshot()
             else if (actionId === "theme") Settings.setTheme(Theme.isDark ? "light" : "dark")
+            else if (actionId === "replayBoot") bootOverlay.replay()
             else if (actionId === "language") Settings.setLanguage(Settings.language === "zh_CN" ? "en" : "zh_CN")
             else if (actionId === "license") licenseDlg.open()
             else if (actionId === "updates") updateDlg.open()
@@ -520,6 +555,22 @@ ApplicationWindow {
         onToastRequested: function(msg, lvl) { win.showToast(msg, lvl) }
     }
 
+    AiConnectDialog {
+        id: aiConnectDlg
+        onToastRequested: function(msg, lvl) { win.showToast(msg, lvl) }
+        onOpenLicenseRequested: licenseDlg.open()
+        onOpenSettingsRequested: function(section) {
+            win.openPage(4)
+            if (section) settingsPg.activeSection = section
+        }
+    }
+
+    // Rhine Lab Entrance / Terminal Boot Animation Overlay (auto-disabled in screenshotMode)
+    RhineBootOverlay {
+        id: bootOverlay
+        anchors.fill: parent
+    }
+
     Loader {
         id: screenshotDriverLoader
         objectName: "screenshotDriver"
@@ -529,7 +580,6 @@ ApplicationWindow {
             if (item) item.mainWindow = win
         }
 
-        // Proxy gotoState directly on the Loader so findChild("screenshotDriver") works either way!
         function gotoState(state) {
             var drv = item as ScreenshotDriver
             if (drv) {

@@ -12,14 +12,29 @@ Item {
     signal openSettingsRequested(string section)
     signal openApprovalRequested()
     signal openPluginRequested(string pluginId)
+    signal openAiConnectRequested(string tab, string reason)
 
     property bool stickToBottom: true
+    property string viewMode: "chat" // "chat" | "stacks" | "tasks" | "flow"
+
+    readonly property var targetObj: Workbench.target || ({})
+    readonly property var probeObj: Workbench.probe || ({})
+    readonly property int taskCount: Workbench.rtosTasksModel ? Workbench.rtosTasksModel.count : 0
+    readonly property int hazardCount: Workbench.rtosHazardsModel ? Workbench.rtosHazardsModel.count : 0
+
+    onViewModeChanged: {
+        if (Theme.animationsEnabled) {
+            modeFadeAnim.restart()
+        }
+    }
 
     function focusComposer() {
+        viewMode = "chat"
         composer.focusInput()
     }
 
     function insertSkill(cmd) {
+        viewMode = "chat"
         composer.insertSkill(cmd)
     }
 
@@ -69,6 +84,151 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // Top-of-Chat Real-Time Mode & Visualization Switcher Bar
+        Rectangle {
+            id: chatModeBar
+            objectName: "chatModeBar"
+            Layout.fillWidth: true
+            Layout.preferredHeight: 42
+            color: Theme.bgSidebar
+
+            Divider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.s4
+                anchors.rightMargin: Theme.s4
+                spacing: Theme.s3
+
+                // Left: Compact Active Target Status
+                RowLayout {
+                    spacing: 6
+
+                    StatusDot {
+                        size: 6
+                        color: root.probeObj.connected
+                            ? (root.probeObj.halted ? Theme.hueAmber : Theme.hueEmerald)
+                            : Theme.textMuted
+                        pulsing: !!root.probeObj.connected && root.probeObj.halted === false
+                    }
+                    Text {
+                        text: (root.targetObj.device || qsTr("Target")) + " · " + (root.probeObj.connected ? (root.probeObj.backend || "SWD").toUpperCase() : qsTr("Offline"))
+                        font.family: Theme.fontMono
+                        font.pixelSize: 10
+                        color: Theme.textSecondary
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                // Center: Sleek 4-Mode Visualization Segmented Bar (Chat / Stacks / Tasks / Info Flow)
+                Rectangle {
+                    implicitWidth: modeTabsRow.implicitWidth + 6
+                    implicitHeight: 30
+                    radius: Theme.radiusMd + 2
+                    color: Theme.bgSurface
+                    border.color: Theme.border
+                    border.width: 1
+
+                    RowLayout {
+                        id: modeTabsRow
+                        anchors.centerIn: parent
+                        spacing: 3
+
+                        Repeater {
+                            model: [
+                                { id: "chat",   label: qsTr("Chat"),      icon: Icons.messageSquare, hue: Theme.accent,     badge: 0,               alertDot: false,                   liveDot: false },
+                                { id: "stacks", label: qsTr("Stacks"),    icon: Icons.gauge,         hue: Theme.hueAmber,   badge: 0,               alertDot: root.hazardCount > 0,    liveDot: false },
+                                { id: "tasks",  label: qsTr("Tasks"),     icon: Icons.layers,        hue: Theme.hueEmerald, badge: root.taskCount,  alertDot: false,                   liveDot: false },
+                                { id: "flow",   label: qsTr("Info Flow"), icon: Icons.activity,      hue: Theme.hueCyan,    badge: 0,               alertDot: false,                   liveDot: !!root.probeObj.connected }
+                            ]
+
+                            delegate: Rectangle {
+                                id: mBtn
+                                required property var modelData
+                                readonly property bool sel: root.viewMode === modelData.id
+
+                                implicitWidth: mRow.implicitWidth + Theme.s3
+                                implicitHeight: 24
+                                radius: Theme.radiusMd
+                                color: sel
+                                    ? Theme.alpha(modelData.hue, Theme.isDark ? 0.18 : 0.14)
+                                    : (mHover.hovered ? Theme.bgHover : "transparent")
+                                border.color: sel ? Theme.alpha(modelData.hue, 0.45) : "transparent"
+                                border.width: 1
+
+                                Behavior on color { ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 } }
+
+                                HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: root.viewMode = mBtn.modelData.id }
+
+                                RowLayout {
+                                    id: mRow
+                                    anchors.centerIn: parent
+                                    spacing: 5
+
+                                    Icon {
+                                        name: mBtn.modelData.icon
+                                        size: 13
+                                        color: mBtn.sel ? mBtn.modelData.hue : (mHover.hovered ? Theme.textPrimary : Theme.textSecondary)
+                                    }
+
+                                    Text {
+                                        text: mBtn.modelData.label
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textSm
+                                        font.weight: mBtn.sel ? Theme.weightSemiBold : Theme.weightMedium
+                                        color: mBtn.sel ? Theme.textPrimary : (mHover.hovered ? Theme.textPrimary : Theme.textSecondary)
+                                    }
+
+                                    StatusDot {
+                                        visible: mBtn.modelData.alertDot || mBtn.modelData.liveDot
+                                        size: 6
+                                        color: mBtn.modelData.alertDot ? Theme.hueRose : Theme.hueCyan
+                                        pulsing: mBtn.modelData.liveDot
+                                    }
+
+                                    Rectangle {
+                                        visible: mBtn.modelData.badge > 0
+                                        implicitWidth: Math.max(15, bNum.implicitWidth + 6)
+                                        implicitHeight: 14
+                                        radius: Theme.radiusPill
+                                        color: mBtn.sel ? mBtn.modelData.hue : Theme.bgElevated
+
+                                        Text {
+                                            id: bNum
+                                            anchors.centerIn: parent
+                                            text: String(mBtn.modelData.badge)
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 9
+                                            font.weight: Theme.weightBold
+                                            color: mBtn.sel ? "#FFFFFF" : Theme.textSecondary
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                IconButton {
+                    buttonSize: 28
+                    iconSize: 14
+                    iconName: Icons.refresh
+                    tooltipText: qsTr("Refresh Live Telemetry")
+                    shortcutText: "F5"
+                    onClicked: Workbench.refreshSnapshot()
+                }
+            }
+        }
 
         // Top Alerts / Banners
         ColumnLayout {
@@ -151,22 +311,51 @@ Item {
             }
         }
 
-        // Main Chat Content Area
+        // Main Content Area (Chat OR Live Project Visualization)
         Item {
+            id: mainContentArea
             Layout.fillWidth: true
             Layout.fillHeight: true
+            transform: Translate { id: modeTranslate; y: 0 }
+
+            ParallelAnimation {
+                id: modeFadeAnim
+                NumberAnimation { target: mainContentArea; property: "opacity"; from: 0.72; to: 1.0; duration: 180; easing.type: Theme.easingType }
+                NumberAnimation { target: modeTranslate; property: "y"; from: 6; to: 0; duration: 180; easing.type: Theme.easingType }
+            }
+
+            ProjectTelemetryView {
+                anchors.fill: parent
+                visible: root.viewMode !== "chat"
+                section: root.viewMode !== "chat" ? root.viewMode : "stacks"
+                onOpenPluginRequested: function(pluginId) {
+                    root.openPluginRequested(pluginId)
+                }
+                onAskAgentRequested: function(prompt) {
+                    root.viewMode = "chat"
+                    composer.text = prompt
+                    composer.focusInput()
+                }
+            }
 
             ChatEmptyState {
                 anchors.fill: parent
-                visible: root.messageCount === 0
+                visible: root.viewMode === "chat" && root.messageCount === 0
                 onSkillClicked: function(cmd) {
                     root.insertSkill(cmd)
+                }
+                onConnectApiRequested: root.openAiConnectRequested("api", "")
+                onSignInRequested: root.openAiConnectRequested("account", "")
+                onUseMockRequested: Workbench.applyModelConfig("mock", "mock-model", "", "", false, "openai", "")
+                onOpenModelSettingsRequested: root.openSettingsRequested("model")
+                onOpenPluginRequested: function(pluginId) {
+                    root.openPluginRequested(pluginId)
                 }
             }
 
             ListView {
                 id: timelineList
-                visible: root.messageCount > 0
+                visible: root.viewMode === "chat" && root.messageCount > 0
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -451,7 +640,7 @@ Item {
             // Floating round Jump-to-latest button when scrolled up
             Rectangle {
                 id: jumpBtn
-                visible: timelineList.count > 0 && !timelineList.atYEnd && !root.stickToBottom
+                visible: root.viewMode === "chat" && timelineList.count > 0 && !timelineList.atYEnd && !root.stickToBottom
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Theme.s3
@@ -496,9 +685,10 @@ Item {
 
         // Bottom Dock: ActivityPill + Composer (centered identically to timelineList)
         Item {
+            visible: root.viewMode === "chat"
             Layout.fillWidth: true
             Layout.fillHeight: false
-            implicitHeight: bottomDock.implicitHeight + Theme.s2 + Theme.s4
+            implicitHeight: visible ? (bottomDock.implicitHeight + Theme.s2 + Theme.s4) : 0
 
             ColumnLayout {
                 id: bottomDock
@@ -524,6 +714,9 @@ Item {
                     }
                     onOpenSettingsRequested: function(section) {
                         root.openSettingsRequested(section)
+                    }
+                    onOpenAiConnectRequested: function(tab) {
+                        root.openAiConnectRequested(tab, "")
                     }
                 }
             }

@@ -34,6 +34,10 @@ class WorkbenchController : public QObject {
     Q_PROPERTY(QString currentToolTitle READ currentToolTitle NOTIFY agentPhaseChanged)
     Q_PROPERTY(QString provider READ provider NOTIFY configChanged)
     Q_PROPERTY(QString model READ model NOTIFY configChanged)
+    Q_PROPERTY(QString apiFormat READ apiFormat NOTIFY configChanged)
+    Q_PROPERTY(QString baseUrl READ baseUrl NOTIFY configChanged)
+    Q_PROPERTY(bool llmConfigured READ llmConfigured NOTIFY configChanged)
+    Q_PROPERTY(QString llmConfigError READ llmConfigError NOTIFY configChanged)
     Q_PROPERTY(QString interlockMode READ interlockMode NOTIFY configChanged)
     Q_PROPERTY(QString sessionId READ sessionId NOTIFY sessionChanged)
     Q_PROPERTY(QString statusCard READ statusCard NOTIFY telemetryChanged)
@@ -79,6 +83,10 @@ public:
     QString currentToolTitle() const { return m_currentToolTitle; }
     QString provider() const { return m_provider; }
     QString model() const { return m_model; }
+    QString apiFormat() const { return m_apiFormat; }
+    QString baseUrl() const { return m_baseUrl; }
+    bool llmConfigured() const { return m_llmConfigured; }
+    QString llmConfigError() const { return m_llmConfigError; }
     QString interlockMode() const { return m_interlockMode; }
     QString sessionId() const { return m_sessionId; }
     QString statusCard() const { return m_statusCard; }
@@ -121,7 +129,12 @@ public:
     void setRtosMap(const QVariantMap &m);
     void setStatusCardText(const QString &md);
     void setTokenUsageText(const QString &text);
-    void setEngineReadyDemo(const QString &provider, const QString &model, const QString &mode, const QString &sessionId);
+    void setEngineReadyDemo(const QString &provider,
+                            const QString &model,
+                            const QString &mode,
+                            const QString &sessionId,
+                            bool llmConfigured = true,
+                            const QString &llmError = QString());
     void setAgentPhaseDemo(const QString &phase);
 
     Q_INVOKABLE void sendMessage(const QString &text);
@@ -136,11 +149,16 @@ public:
     Q_INVOKABLE void newSession();
     Q_INVOKABLE void loadSession(const QString &sessionId);
     Q_INVOKABLE void refreshSessions();
+    Q_INVOKABLE void setSessionArchived(const QString &sessionId, bool archived);
+    Q_INVOKABLE void setSessionPinned(const QString &sessionId, bool pinned);
+    Q_INVOKABLE void setSessionTags(const QString &sessionId, const QStringList &tags);
+    Q_INVOKABLE void renameSession(const QString &sessionId, const QString &title);
+    Q_INVOKABLE void deleteSession(const QString &sessionId);
     Q_INVOKABLE void refreshSnapshot();
     Q_INVOKABLE void addWatch(const QString &expr);
     Q_INVOKABLE void removeWatch(const QString &expr);
     Q_INVOKABLE void clearWatch();
-    Q_INVOKABLE void probeConnect(const QString &backend = QString());
+    Q_INVOKABLE void probeConnect(const QString &backend = QString(), const QString &device = QString());
     Q_INVOKABLE void probeDisconnect();
     Q_INVOKABLE void probeHalt();
     Q_INVOKABLE void probeResume();
@@ -159,11 +177,26 @@ public:
                                       const QString &model,
                                       const QString &baseUrl,
                                       const QString &apiKey,
-                                      bool saveUserConfig = false);
+                                      bool saveUserConfig = false,
+                                      const QString &apiFormat = QStringLiteral("openai"),
+                                      const QString &extraHeaders = QString());
     Q_INVOKABLE void testModelConnection(const QString &provider,
                                          const QString &model,
                                          const QString &baseUrl,
-                                         const QString &apiKey);
+                                         const QString &apiKey,
+                                         const QString &apiFormat = QStringLiteral("openai"),
+                                         const QString &extraHeaders = QString());
+    Q_INVOKABLE void fetchProviderModels(const QString &provider,
+                                         const QString &baseUrl,
+                                         const QString &apiKey,
+                                         const QString &apiFormat = QStringLiteral("openai"),
+                                         const QString &extraHeaders = QString());
+    Q_INVOKABLE void signInAccount(const QString &email,
+                                   const QString &gatewayUrl,
+                                   const QString &accessToken,
+                                   const QString &model = QString(),
+                                   const QString &apiFormat = QStringLiteral("openai"));
+    Q_INVOKABLE void signOutAccount();
     Q_INVOKABLE void seedDemoState(const QString &state);
 
 signals:
@@ -171,8 +204,11 @@ signals:
     void turnRunningChanged();
     void agentPhaseChanged();
     void configChanged();
+    void modelConfigApplied(bool ok, const QString &error);
+    void aiSetupRequired(const QString &reason);
     void sessionChanged();
     void telemetryChanged();
+    void probeActionFinished(const QString &action, bool ok, const QString &message);
     void tokenUsageChanged();
     void pendingApprovalsChanged();
 
@@ -239,6 +275,10 @@ private:
     QString m_lastUserText;
     QString m_provider;
     QString m_model;
+    QString m_apiFormat = QStringLiteral("openai");
+    QString m_baseUrl;
+    bool m_llmConfigured = false;
+    QString m_llmConfigError;
     QString m_interlockMode = QStringLiteral("interactive");
     QString m_sessionId;
     QString m_statusCard;

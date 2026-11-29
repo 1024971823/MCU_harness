@@ -8,8 +8,10 @@ import "../components"
 Item {
     id: root
     signal runSkillRequested(string cmd)
+    signal openAiConnectRequested(string tab)
 
     property string searchText: ""
+    readonly property bool needsAiSetup: Workbench.engineStatus === "ready" && !Workbench.llmConfigured
 
     readonly property var quickCommands: [
         { cmd: "/status",   desc: qsTr("Print live probe, target, and telemetry status"), hue: Theme.hueAmber,   icon: Icons.cpu },
@@ -84,7 +86,7 @@ Item {
 
                             IconChip {
                                 icon: Icons.sparkles
-                                hue: Theme.hueViolet
+                                hue: Theme.accent
                                 size: 44
                                 iconSize: 22
                             }
@@ -92,6 +94,19 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 3
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.s2
+
+                                    Text {
+                                        text: "SEC-02 // PLAYBOOKS"
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                        font.weight: Theme.weightBold
+                                        color: Theme.accent
+                                    }
+                                }
 
                                 Text {
                                     Layout.fillWidth: true
@@ -114,7 +129,7 @@ Item {
 
                             Pill {
                                 icon: Icons.sparkles
-                                hue: Theme.hueViolet
+                                hue: Theme.accent
                                 text: qsTr("%1 playbooks").arg(skillRep.count)
                             }
                         }
@@ -125,6 +140,69 @@ Item {
                             text: root.searchText
                             onTextEdited: root.searchText = text
                             onCleared: root.searchText = ""
+                        }
+                    }
+                }
+
+                // Standby guidance banner when AI model is not yet connected
+                Rectangle {
+                    visible: root.needsAiSetup
+                    Layout.fillWidth: true
+                    implicitHeight: standbyRow.implicitHeight + Theme.s4 * 2
+                    radius: Theme.radiusXl
+                    color: Theme.alpha(Theme.hueAmber, Theme.isDark ? 0.10 : 0.08)
+                    border.color: Theme.alpha(Theme.hueAmber, 0.38)
+                    border.width: 1
+
+                    RowLayout {
+                        id: standbyRow
+                        anchors.fill: parent
+                        anchors.margins: Theme.s4
+                        spacing: Theme.s3
+
+                        IconChip {
+                            icon: Icons.plugZap
+                            hue: Theme.hueAmber
+                            size: 36
+                            iconSize: 17
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("AI Model Not Connected")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textBase
+                                font.weight: Theme.weightSemiBold
+                                color: Theme.textPrimary
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("AI playbooks require an API key or signed-in account. Offline quick commands (/status, /help, /sessions) remain available.")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textSm
+                                color: Theme.textSecondary
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        AppButton {
+                            buttonSize: "sm"
+                            variant: "secondary"
+                            iconName: Icons.user
+                            text: qsTr("Sign In")
+                            onClicked: root.openAiConnectRequested("account")
+                        }
+
+                        GradientButton {
+                            buttonSize: "sm"
+                            iconName: Icons.plugZap
+                            text: qsTr("Connect API")
+                            onClicked: root.openAiConnectRequested("api")
                         }
                     }
                 }
@@ -308,11 +386,17 @@ Item {
                                     GradientButton {
                                         buttonSize: "sm"
                                         iconName: Icons.play
-                                        text: qsTr("Run in chat")
+                                        text: root.needsAiSetup ? qsTr("Connect & Run") : qsTr("Run in chat")
                                         colorA: skillCard.hue
                                         colorB: Theme.brandB
                                         colorC: Theme.brandC
-                                        onClicked: root.runSkillRequested(skillCard.command)
+                                        onClicked: {
+                                            if (root.needsAiSetup) {
+                                                root.openAiConnectRequested("api")
+                                            } else {
+                                                root.runSkillRequested(skillCard.command)
+                                            }
+                                        }
                                     }
                                 }
                             }

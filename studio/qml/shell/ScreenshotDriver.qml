@@ -16,6 +16,7 @@ QtObject {
         if (mainWindow.updateDialog) mainWindow.updateDialog.close()
         if (mainWindow.crashReportDialog) mainWindow.crashReportDialog.close()
         if (mainWindow.aboutDialog) mainWindow.aboutDialog.close()
+        if (mainWindow.aiConnectDialog) mainWindow.aiConnectDialog.close()
     }
 
     function gotoState(state) {
@@ -30,16 +31,52 @@ QtObject {
         switch (state) {
         case "agent-empty":
             mainWindow.activePage = 0
+            if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "chat"
             mainWindow.threadsVisible = true
             mainWindow.pluginPanelVisible = false
             break
+        case "ai-unconfigured":
+            mainWindow.activePage = 0
+            if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "chat"
+            mainWindow.threadsVisible = true
+            mainWindow.pluginPanelVisible = false
+            break
+        case "ai-connect-dialog":
+            mainWindow.activePage = 0
+            if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "chat"
+            mainWindow.threadsVisible = true
+            mainWindow.pluginPanelVisible = false
+            if (mainWindow.aiConnectDialog) {
+                mainWindow.aiConnectDialog.openWithTab("api", "Missing API key for provider 'openai'")
+            }
+            break
         case "agent-conversation":
             mainWindow.activePage = 0
+            if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "chat"
             mainWindow.threadsVisible = true
             mainWindow.pluginPanelVisible = false
             break
         case "agent-streaming":
             mainWindow.activePage = 0
+            if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "chat"
+            mainWindow.threadsVisible = true
+            mainWindow.pluginPanelVisible = false
+            break
+        case "telemetry-stacks":
+            mainWindow.activePage = 0
+            if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "stacks"
+            mainWindow.threadsVisible = true
+            mainWindow.pluginPanelVisible = false
+            break
+        case "telemetry-tasks":
+            mainWindow.activePage = 0
+            if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "tasks"
+            mainWindow.threadsVisible = true
+            mainWindow.pluginPanelVisible = false
+            break
+        case "telemetry-flow":
+            mainWindow.activePage = 0
+            if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "flow"
             mainWindow.threadsVisible = true
             mainWindow.pluginPanelVisible = false
             break

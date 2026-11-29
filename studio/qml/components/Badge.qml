@@ -37,16 +37,22 @@ Rectangle {
         ? Theme.border
         : Theme.alpha(fgColor, 0.30)
 
-    implicitWidth: row.implicitWidth + (compact ? Theme.s2 + 2 : Theme.s3)
+    readonly property int _hPad: compact ? (Theme.s1 + 2) : (Theme.s2 - 2)
+    implicitWidth: Math.ceil(row.implicitWidth) + _hPad * 2
     implicitHeight: compact ? 20 : 24
     radius: Theme.radiusPill
+    clip: true
     color: bgColor
     border.color: borderColor
     border.width: 1
 
     RowLayout {
         id: row
-        anchors.centerIn: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: root._hPad
+        anchors.rightMargin: root._hPad
         spacing: Theme.s1
 
         Icon {
@@ -57,11 +63,15 @@ Rectangle {
         }
 
         Text {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
             text: root.text
             font.family: Theme.fontSans
             font.pixelSize: Theme.textXs
             font.weight: Theme.weightSemiBold
             color: root.fgColor
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
         }
     }
 }

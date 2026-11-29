@@ -650,6 +650,7 @@ class TestAgentRpcInMemory(unittest.TestCase):
                     "openai=sk-1234567890abcdef\n"
                     "google=AIzaSyDummyKey1234567890abcd\n"
                     'api_key = "my_toml_secret"\n'
+                    "x-api-key: custom_gw_secret_888\n"
                     "Authorization: Bearer super_secret_token_999\n",
                     encoding="utf-8",
                 )
@@ -694,6 +695,7 @@ class TestAgentRpcInMemory(unittest.TestCase):
                         "sk-1234567890abcdef",
                         "AIzaSyDummyKey1234567890abcd",
                         "my_toml_secret",
+                        "custom_gw_secret_888",
                         "super_secret_token_999",
                         "should_be_redacted",
                         "sk-appinfo1234567890",
@@ -701,6 +703,69 @@ class TestAgentRpcInMemory(unittest.TestCase):
                         self.assertNotIn(secret, app_txt)
                         self.assertNotIn(secret, sec_txt)
                     self.assertIn("***REDACTED***", sec_txt)
+
+                # 7. custom third-party API configure + [agent.extra_headers] TOML save + test_connection + list_models
+                custom_cfg_path = Path(tmp) / "custom_agent.toml"
+                in_stream.push_line(
+                    {
+                        "id": "cfg_custom",
+                        "method": "configure",
+                        "params": {
+                            "provider": "custom",
+                            "api_format": "anthropic",
+                            "base_url": "https://relay.example.com/v1/messages",
+                            "model": "claude-custom-4",
+                            "api_key": "relay-secret-1",
+                            "extra_headers": "X-Tenant: team-b\nX-Custom-Token: tok-9",
+                            "save_user_config": True,
+                            "config_path": str(custom_cfg_path),
+                        },
+                    }
+                )
+                cfg_c = out_stream.wait_for(lambda f: f.get("id") == "cfg_custom")
+                self.assertTrue(cfg_c["ok"], msg=cfg_c)
+                self.assertEqual(cfg_c["result"]["provider"], "custom")
+                self.assertEqual(cfg_c["result"]["api_format"], "anthropic")
+                self.assertEqual(cfg_c["result"]["base_url"], "https://relay.example.com")
+                self.assertEqual(stat.S_IMODE(custom_cfg_path.stat().st_mode), 0o600)
+                parsed_custom = tomllib.loads(custom_cfg_path.read_text(encoding="utf-8"))
+                self.assertEqual(parsed_custom["agent"]["provider"], "custom")
+                self.assertEqual(parsed_custom["agent"]["api_format"], "anthropic")
+                self.assertEqual(
+                    parsed_custom["agent"]["extra_headers"],
+                    {"X-Tenant": "team-b", "X-Custom-Token": "tok-9"},
+                )
+
+                in_stream.push_line(
+                    {
+                        "id": "tc_alias",
+                        "method": "test_connection",
+                        "params": {"provider": "mock", "model": "mock-alias"},
+                    }
+                )
+                tc_res = out_stream.wait_for(lambda f: f.get("id") == "tc_alias")
+                self.assertTrue(tc_res["ok"])
+                self.assertTrue(tc_res["result"]["ok"])
+                self.assertEqual(tc_res["result"]["provider"], "mock")
+
+                with mock.patch("mcu_harness.agent.rpc.list_provider_models", return_value=["m-a", "m-b"]) as lm_mock:
+                    in_stream.push_line(
+                        {
+                            "id": "lm1",
+                            "method": "list_models",
+                            "params": {
+                                "provider": "custom",
+                                "base_url": "https://relay.example.com/v1",
+                                "api_format": "openai",
+                            },
+                        }
+                    )
+                    lm1 = out_stream.wait_for(lambda f: f.get("id") == "lm1")
+                self.assertTrue(lm1["ok"], msg=lm1)
+                self.assertTrue(lm1["result"]["ok"])
+                self.assertEqual(lm1["result"]["models"], ["m-a", "m-b"])
+                self.assertEqual(lm1["result"]["count"], 2)
+                self.assertEqual(lm_mock.call_count, 1)
 
                 in_stream.push_line({"id": 99, "method": "shutdown"})
                 out_stream.wait_for(lambda f: f.get("id") == 99)
@@ -715,6 +780,164 @@ class TestAgentRpcInMemory(unittest.TestCase):
                         except OSError:
                             pass
                 runtime.uart_collector.stop()
+                pm.disconnect()
+
+    def test_04_abort_alias_cancel_active_session_switch_and_configure_format_key_preservation(self) -> None:
+        from mcu_harness.agent.llm import AnthropicProvider, GeminiProvider, OpenAICompatProvider, OpenAIResponsesProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _, pm, _, _, runtime, bridge = self._create_env(
+                tmp,
+                responses=[
+                    LlmResponse(
+                        text="",
+                        tool_calls=[ToolCall(id="tc_s1", name="write_memory", arguments={"address": "0x20000000", "values": [1]})],
+                    ),
+                    LlmResponse(
+                        text="",
+                        tool_calls=[ToolCall(id="tc_s2", name="write_memory", arguments={"address": "0x20000000", "values": [2]})],
+                    ),
+                    LlmResponse(
+                        text="",
+                        tool_calls=[ToolCall(id="tc_s3", name="write_memory", arguments={"address": "0x20000000", "values": [3]})],
+                    ),
+                ],
+            )
+            saved_id = "sess-saved-target"
+            prev_id = runtime.session_id
+            runtime.session_id = saved_id
+            runtime._record_message({"role": "user", "content": "saved prompt"})
+            runtime._record_message({"role": "assistant", "content": "saved reply"})
+            runtime.session_id = prev_id
+            runtime.messages = []
+
+            in_stream = _QueueTextIn()
+            out_stream = _QueueTextOut()
+            collected: list[dict[str, Any]] = []
+            t = threading.Thread(
+                target=serve_stdio,
+                kwargs={
+                    "bridge": bridge,
+                    "in_stream": in_stream,
+                    "out_stream": out_stream,
+                    "redirect_stdout": False,
+                },
+                daemon=True,
+            )
+            t.start()
+            try:
+                out_stream.wait_for(lambda f: f.get("event") == "ready", collected=collected)
+
+                # 1. 不传 cancel_active 时 load 仍拒接；abort 别名可正常中断
+                in_stream.push_line({"id": "c1", "method": "chat", "params": {"message": "turn 1"}})
+                out_stream.wait_for(lambda f: f.get("event") == "approval_required", collected=collected)
+
+                in_stream.push_line({"id": "s_fail", "method": "sessions", "params": {"action": "load", "session_id": saved_id}})
+                s_fail = out_stream.wait_for(lambda f: f.get("id") == "s_fail", collected=collected)
+                self.assertFalse(s_fail["ok"])
+                self.assertIn("Cannot switch session while a chat turn is running", s_fail["error"])
+
+                in_stream.push_line({"id": "ab1", "method": "abort"})
+                ab1 = out_stream.wait_for(lambda f: f.get("id") == "ab1", collected=collected)
+                self.assertTrue(ab1["ok"])
+                self.assertTrue(ab1["result"]["cancelled"])
+                done1 = out_stream.wait_for(lambda f: f.get("event") == "turn_completed", collected=collected)
+                self.assertTrue(done1["data"]["aborted"])
+
+                # 2. cancel_active=True 自动中断当前轮次并完成 new / load 会话切换
+                in_stream.push_line({"id": "c2", "method": "chat", "params": {"message": "turn 2"}})
+                out_stream.wait_for(lambda f: f.get("event") == "approval_required", collected=collected)
+                in_stream.push_line({"id": "s_new", "method": "sessions", "params": {"action": "new", "cancel_active": True}})
+                s_new = out_stream.wait_for(lambda f: f.get("id") == "s_new", collected=collected)
+                self.assertTrue(s_new["ok"], msg=s_new)
+                self.assertNotEqual(s_new["result"]["session_id"], prev_id)
+
+                in_stream.push_line({"id": "c3", "method": "chat", "params": {"message": "turn 3"}})
+                out_stream.wait_for(lambda f: f.get("event") == "approval_required", collected=collected)
+                in_stream.push_line(
+                    {"id": "s_load", "method": "sessions", "params": {"action": "load", "session_id": saved_id, "cancel_active": True}}
+                )
+                s_load = out_stream.wait_for(lambda f: f.get("id") == "s_load", collected=collected)
+                self.assertTrue(s_load["ok"], msg=s_load)
+                self.assertEqual(s_load["result"]["session_id"], saved_id)
+                self.assertEqual(s_load["result"]["message_count"], 2)
+
+                # 3. 第三方 custom API 切换协议格式（openai -> anthropic -> gemini）并保留内存 api_key
+                in_stream.push_line(
+                    {
+                        "id": "cfg1",
+                        "method": "configure",
+                        "params": {
+                            "provider": "custom",
+                            "base_url": "https://relay.example.com/v1",
+                            "api_key": "sk-custom-preserve",
+                            "api_format": "openai",
+                            "model": "gpt-custom",
+                        },
+                    }
+                )
+                cfg1 = out_stream.wait_for(lambda f: f.get("id") == "cfg1", collected=collected)
+                self.assertTrue(cfg1["ok"], msg=cfg1)
+                self.assertEqual(cfg1["result"]["api_format"], "openai")
+                self.assertIsInstance(runtime.provider, OpenAICompatProvider)
+
+                in_stream.push_line(
+                    {
+                        "id": "cfg_resp",
+                        "method": "configure",
+                        "params": {
+                            "provider": "custom",
+                            "base_url": "https://relay.example.com/v1/responses",
+                            "api_format": "openai_responses",
+                            "model": "gpt-5-codex",
+                        },
+                    }
+                )
+                cfg_resp = out_stream.wait_for(lambda f: f.get("id") == "cfg_resp", collected=collected)
+                self.assertTrue(cfg_resp["ok"], msg=cfg_resp)
+                self.assertEqual(cfg_resp["result"]["api_format"], "openai_responses")
+                self.assertIsInstance(runtime.provider, OpenAIResponsesProvider)
+                self.assertEqual(getattr(runtime.provider, "api_key", None), "sk-custom-preserve")
+
+                in_stream.push_line(
+                    {
+                        "id": "cfg2",
+                        "method": "configure",
+                        "params": {
+                            "provider": "custom",
+                            "base_url": "https://relay.example.com",
+                            "api_format": "anthropic",
+                            "model": "claude-custom",
+                        },
+                    }
+                )
+                cfg2 = out_stream.wait_for(lambda f: f.get("id") == "cfg2", collected=collected)
+                self.assertTrue(cfg2["ok"], msg=cfg2)
+                self.assertEqual(cfg2["result"]["api_format"], "anthropic")
+                self.assertIsInstance(runtime.provider, AnthropicProvider)
+                self.assertEqual(getattr(runtime.provider, "api_key", None), "sk-custom-preserve")
+
+                in_stream.push_line(
+                    {
+                        "id": "cfg3",
+                        "method": "configure",
+                        "params": {
+                            "provider": "custom",
+                            "base_url": "https://relay.example.com",
+                            "api_format": "gemini",
+                            "model": "gemini-custom",
+                        },
+                    }
+                )
+                cfg3 = out_stream.wait_for(lambda f: f.get("id") == "cfg3", collected=collected)
+                self.assertTrue(cfg3["ok"], msg=cfg3)
+                self.assertEqual(cfg3["result"]["api_format"], "gemini")
+                self.assertIsInstance(runtime.provider, GeminiProvider)
+                self.assertEqual(getattr(runtime.provider, "api_key", None), "sk-custom-preserve")
+            finally:
+                bridge.shutdown()
+                in_stream.close()
+                t.join(timeout=3.0)
                 pm.disconnect()
 
 
@@ -792,6 +1015,183 @@ class TestAgentRpcSubprocessE2E(unittest.TestCase):
                         except Exception:
                             pass
 
+    def test_subprocess_standby_when_unconfigured_stays_alive_and_configures_live(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _create_temp_mcu_project(Path(tmp) / "proj")
+            fake_home = Path(tmp) / "home"
+            fake_home.mkdir()
+
+            clean_env = {
+                k: v
+                for k, v in os.environ.items()
+                if "API_KEY" not in k and not k.startswith("MCU_AGENT_")
+            }
+            clean_env["HOME"] = str(fake_home)
+            src_dir = str(_REPO_ROOT / "src")
+            clean_env["PYTHONPATH"] = f"{src_dir}:{clean_env['PYTHONPATH']}" if clean_env.get("PYTHONPATH") else src_dir
+
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "mcu_harness.agent.rpc", "--provider", "openai", str(proj)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                env=clean_env,
+                bufsize=1,
+            )
+            assert proc.stdin is not None
+            assert proc.stdout is not None
+            try:
+                ready_line = proc.stdout.readline()
+                self.assertTrue(ready_line, "Expected ready NDJSON line in standby mode without API key")
+                ready = json.loads(ready_line)
+                self.assertEqual(ready["event"], "ready")
+                self.assertFalse(ready["data"]["llm_configured"])
+                self.assertIn("Missing API key", ready["data"]["llm_error"])
+
+                def _send(obj: dict[str, Any]) -> None:
+                    proc.stdin.write(json.dumps(obj) + "\n")
+                    proc.stdin.flush()
+
+                def _recv_id(rid: Any) -> dict[str, Any]:
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline:
+                        line = proc.stdout.readline()
+                        self.assertTrue(line)
+                        frame = json.loads(line)
+                        if frame.get("id") == rid:
+                            return frame
+                    self.fail(f"Timed out waiting for response id={rid!r}")
+
+                # ping & telemetry work normally in standby mode
+                _send({"id": 1, "method": "ping"})
+                r_ping = _recv_id(1)
+                self.assertTrue(r_ping["ok"])
+
+                _send({"id": 2, "method": "telemetry"})
+                r_tel = _recv_id(2)
+                self.assertTrue(r_tel["ok"])
+                self.assertFalse(r_tel["result"]["llm_configured"])
+
+                # Local /status command still works offline
+                _send({"id": 3, "method": "chat", "params": {"message": "/status"}})
+                r_chat = _recv_id(3)
+                self.assertTrue(r_chat["ok"])
+                deadline = time.monotonic() + 5.0
+                done_ev = None
+                while time.monotonic() < deadline:
+                    line = proc.stdout.readline()
+                    self.assertTrue(line)
+                    frame = json.loads(line)
+                    if frame.get("event") == "turn_completed":
+                        done_ev = frame
+                        break
+                self.assertIsNotNone(done_ev)
+                assert done_ev is not None
+                self.assertIsNone(done_ev["data"]["error"])
+
+                # Hot-configure activates AI without engine restart
+                _send({"id": 4, "method": "configure", "params": {"mock_llm": True}})
+                r_cfg = _recv_id(4)
+                self.assertTrue(r_cfg["ok"])
+                self.assertTrue(r_cfg["result"]["llm_configured"])
+                self.assertEqual(r_cfg["result"]["provider"], "mock")
+
+                # clear_llm returns cleanly to standby
+                _send({"id": 5, "method": "configure", "params": {"clear_llm": True}})
+                r_clr = _recv_id(5)
+                self.assertTrue(r_clr["ok"])
+                self.assertFalse(r_clr["result"]["llm_configured"])
+
+                _send({"id": 99, "method": "shutdown"})
+                _recv_id(99)
+                rc = proc.wait(timeout=5.0)
+                self.assertEqual(rc, 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+                for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                    if pipe is not None:
+                        try:
+                            pipe.close()
+                        except Exception:
+                            pass
+
+
+class TestSessionArchiveAndMark(unittest.TestCase):
+    def test_session_meta_update_pin_archive_tags_and_delete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _create_temp_mcu_project(Path(tmp))
+            guard = SafetyGuard()
+            pm = ProbeManager()
+            runtime = AgentRuntime(
+                project_dir=str(proj),
+                provider=MockLlmProvider(),
+                interlock=HarnessInterlock(mode="interactive", safety_guard=guard),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=guard,
+                persist_sessions=True,
+            )
+            bridge = RpcBridge(runtime)
+
+            # 创建并写入两个会话
+            r1 = bridge.dispatch("sessions", {"action": "new", "session_id": "sess-alpha"})
+            self.assertEqual(r1["session_id"], "sess-alpha")
+            runtime.run_turn("hello alpha")
+
+            r2 = bridge.dispatch("sessions", {"action": "new", "session_id": "sess-beta"})
+            self.assertEqual(r2["session_id"], "sess-beta")
+            runtime.run_turn("hello beta")
+
+            # 标记置顶、归档、标题、标签并持久化到 _meta.json
+            upd1 = bridge.dispatch(
+                "sessions",
+                {
+                    "action": "update_meta",
+                    "session_id": "sess-alpha",
+                    "pinned": True,
+                    "archived": False,
+                    "title": "TIM1 Motor Bringup",
+                    "tags": ["Bring-Up", "DMA", "Bring-Up"],
+                },
+            )
+            self.assertTrue(upd1["meta"]["pinned"])
+            self.assertEqual(upd1["meta"]["title"], "TIM1 Motor Bringup")
+            self.assertEqual(upd1["meta"]["tags"], ["Bring-Up", "DMA"])
+
+            upd2 = bridge.dispatch(
+                "sessions",
+                {
+                    "action": "archive",
+                    "session_id": "sess-beta",
+                    "archived": True,
+                    "tags": ["ArchivedTag"],
+                },
+            )
+            self.assertTrue(upd2["meta"]["archived"])
+
+            # list 返回置顶优先且携带元数据
+            listed = bridge.dispatch("sessions", {"action": "list"})["sessions"]
+            self.assertEqual(len(listed), 2)
+            self.assertEqual(listed[0]["session_id"], "sess-alpha")
+            self.assertTrue(listed[0]["pinned"])
+            self.assertFalse(listed[0]["archived"])
+            self.assertEqual(listed[0]["title"], "TIM1 Motor Bringup")
+            self.assertEqual(listed[0]["tags"], ["Bring-Up", "DMA"])
+            self.assertEqual(listed[1]["session_id"], "sess-beta")
+            self.assertTrue(listed[1]["archived"])
+
+            # 删除当前活跃会话 sess-beta：清理文件与元数据并切换新 session_id
+            del_res = bridge.dispatch("sessions", {"action": "delete", "session_id": "sess-beta"})
+            self.assertTrue(del_res["deleted"])
+            self.assertNotEqual(del_res["current_session_id"], "sess-beta")
+            remaining_ids = [s["session_id"] for s in del_res["sessions"]]
+            self.assertEqual(remaining_ids, ["sess-alpha"])
+
 
 class TestDesktopLauncher(unittest.TestCase):
     def test_binary_discovery_missing_binary_and_install_desktop(self) -> None:
@@ -804,7 +1204,8 @@ class TestDesktopLauncher(unittest.TestCase):
             prev_env = os.environ.get("MCU_HARNESS_STUDIO_BIN")
             os.environ.pop("MCU_HARNESS_STUDIO_BIN", None)
             try:
-                self.assertIsNone(find_desktop_binary(repo_root=fake_repo))
+                with mock.patch("mcu_harness.agent.desktop_launcher.shutil.which", return_value=None):
+                    self.assertIsNone(find_desktop_binary(repo_root=fake_repo))
 
                 # debug < release < env var 优先级
                 dbg = fake_repo / "studio" / "build" / "debug" / "mcu-harness-studio"
@@ -878,12 +1279,28 @@ class TestDesktopLauncher(unittest.TestCase):
             mock.patch("mcu_harness.agent.desktop_launcher.find_desktop_binary", return_value=fake_bin),
             mock.patch("mcu_harness.agent.desktop_launcher.subprocess.run", return_value=mock.Mock(returncode=0)) as run_mock,
         ):
-            rc2 = desktop_main(["--provider", "deepseek", "--model", "deepseek-chat", "--mode", "auto_safe", "--mock-llm"])
+            rc2 = desktop_main(
+                [
+                    "--provider",
+                    "custom",
+                    "--api-format",
+                    "anthropic",
+                    "--base-url",
+                    "https://relay.example.com",
+                    "--model",
+                    "claude-custom-4",
+                    "--mode",
+                    "auto_safe",
+                    "--mock-llm",
+                ]
+            )
         self.assertEqual(rc2, 0)
         called_cmd = run_mock.call_args[0][0]
         self.assertEqual(called_cmd[0], str(fake_bin))
         self.assertIn("--provider", called_cmd)
-        self.assertIn("deepseek", called_cmd)
+        self.assertIn("custom", called_cmd)
+        self.assertIn("--api-format", called_cmd)
+        self.assertIn("anthropic", called_cmd)
         self.assertIn("--mock-llm", called_cmd)
 
 

@@ -19,6 +19,10 @@ public:
         RelativeTimeRole,
         PreviewRole,
         IsCurrentRole,
+        TitleRole,
+        ArchivedRole,
+        PinnedRole,
+        TagsRole,
     };
 
     struct Entry {
@@ -30,6 +34,10 @@ public:
         QString relativeTime;
         QString preview;
         bool isCurrent = false;
+        QString title;
+        bool archived = false;
+        bool pinned = false;
+        QStringList tags;
     };
 
     explicit SessionModel(QObject *parent = nullptr);
@@ -41,6 +49,16 @@ public:
     Q_INVOKABLE void clear();
     void updateSessions(const QJsonArray &sessionsArr, const QString &currentSessionId);
     void setCurrentSessionId(const QString &currentSessionId);
+    void updateSessionMetaLocal(const QString &sessionId,
+                                bool hasArchived,
+                                bool archived,
+                                bool hasPinned,
+                                bool pinned,
+                                bool hasTitle,
+                                const QString &title,
+                                bool hasTags,
+                                const QStringList &tags);
+    void removeSessionLocal(const QString &sessionId);
     void refreshLocalization();
 
 signals:

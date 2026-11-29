@@ -32,6 +32,7 @@ Rectangle {
     implicitWidth: 340
     implicitHeight: row.implicitHeight + Theme.s3 * 2
     radius: Theme.radiusLg + 2
+    clip: true
     color: Theme.bgSurface
     border.color: Theme.borderStrong
     border.width: 1
@@ -69,11 +70,14 @@ Rectangle {
 
         Text {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             text: root.message
             font.family: Theme.fontSans
             font.pixelSize: Theme.textSm
             color: Theme.textPrimary
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
+            maximumLineCount: 6
+            elide: Text.ElideRight
         }
 
         AppButton {

@@ -129,11 +129,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         default=None,
-        help="LLM Provider (openai/deepseek/qwen/openrouter/ollama/vllm/anthropic/gemini/mock)",
+        help="LLM Provider (openai/deepseek/qwen/openrouter/ollama/vllm/anthropic/gemini/custom/mock)",
     )
     parser.add_argument("--model", default=None, help="指定模型名称")
     parser.add_argument("--base-url", default=None, help="自定义 API Base URL")
     parser.add_argument("--api-key", default=None, help="自定义 API Key")
+    parser.add_argument(
+        "--api-format",
+        choices=["openai", "anthropic", "gemini"],
+        default=None,
+        help="custom Provider 兼容协议格式（openai/anthropic/gemini）",
+    )
     parser.add_argument(
         "--mode",
         choices=list(VALID_INTERLOCK_MODES),
@@ -192,6 +198,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         cmd.extend(["--base-url", args.base_url])
     if args.api_key is not None:
         cmd.extend(["--api-key", args.api_key])
+    if args.api_format is not None:
+        cmd.extend(["--api-format", args.api_format])
     if args.mode is not None:
         cmd.extend(["--mode", args.mode])
     if args.mock_llm:

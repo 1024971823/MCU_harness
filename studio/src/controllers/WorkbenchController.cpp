@@ -36,6 +36,36 @@ QList<LogModel::Entry> parseLogEntriesArray(const QJsonArray &arr) {
     return out;
 }
 
+bool isLocalSlashCommand(const QString &trimmed) {
+    if (!trimmed.startsWith(QLatin1Char('/'))) {
+        return false;
+    }
+    const int spaceIdx = trimmed.indexOf(QLatin1Char(' '));
+    const QString cmd = (spaceIdx > 0 ? trimmed.left(spaceIdx) : trimmed).toLower();
+    return cmd == QStringLiteral("/status") ||
+           cmd == QStringLiteral("/help") ||
+           cmd == QStringLiteral("/clear") ||
+           cmd == QStringLiteral("/mode") ||
+           cmd == QStringLiteral("/history") ||
+           cmd == QStringLiteral("/sessions");
+}
+
+QString normalizeApiFormat(const QString &value) {
+    const QString fmt = value.trimmed().toLower();
+    if (fmt == QStringLiteral("openai_responses") ||
+        fmt == QStringLiteral("responses") ||
+        fmt == QStringLiteral("openai-responses")) {
+        return QStringLiteral("openai_responses");
+    }
+    if (fmt == QStringLiteral("anthropic")) {
+        return QStringLiteral("anthropic");
+    }
+    if (fmt == QStringLiteral("gemini")) {
+        return QStringLiteral("gemini");
+    }
+    return QStringLiteral("openai");
+}
+
 } // namespace
 
 WorkbenchController::WorkbenchController(AppSettings *settings,
@@ -69,6 +99,8 @@ WorkbenchController::WorkbenchController(AppSettings *settings,
     if (m_settings) {
         m_provider = m_settings->provider();
         m_model = m_settings->model();
+        m_apiFormat = m_settings->apiFormat();
+        m_baseUrl = m_settings->baseUrl();
         m_interlockMode = m_settings->interlockMode();
         m_watchExprs = m_settings->watchExpressions();
 
@@ -150,11 +182,15 @@ void WorkbenchController::setTokenUsageText(const QString &text) {
 void WorkbenchController::setEngineReadyDemo(const QString &provider,
                                              const QString &model,
                                              const QString &mode,
-                                             const QString &sessionId) {
+                                             const QString &sessionId,
+                                             bool llmConfigured,
+                                             const QString &llmError) {
     m_provider = provider;
     m_model = model;
     m_interlockMode = mode;
     m_sessionId = sessionId;
+    m_llmConfigured = llmConfigured;
+    m_llmConfigError = llmError;
     setEngineStatus(QStringLiteral("ready"));
     emit configChanged();
     emit sessionChanged();
@@ -199,6 +235,8 @@ void WorkbenchController::startEngine() {
         cfg.provider = m_settings->provider();
         cfg.model = m_settings->model();
         cfg.baseUrl = m_settings->baseUrl();
+        cfg.apiFormat = m_settings->apiFormat();
+        cfg.extraHeaders = m_settings->extraHeaders();
         cfg.apiKey = m_settings->apiKey();
         cfg.mode = m_settings->interlockMode();
         cfg.mockLlm = m_settings->mockLlm() || m_demoMode;
@@ -307,6 +345,10 @@ void WorkbenchController::onEngineReady(const QJsonObject &data) {
     m_sessionId = data.value(QStringLiteral("session_id")).toString();
     m_provider = data.value(QStringLiteral("provider")).toString();
     m_model = data.value(QStringLiteral("model")).toString();
+    m_apiFormat = data.value(QStringLiteral("api_format")).toString(QStringLiteral("openai"));
+    m_baseUrl = data.value(QStringLiteral("base_url")).toString();
+    m_llmConfigured = data.value(QStringLiteral("llm_configured")).toBool(true);
+    m_llmConfigError = data.value(QStringLiteral("llm_error")).toString();
     m_interlockMode = data.value(QStringLiteral("interlock_mode")).toString(QStringLiteral("interactive"));
 
     setEngineStatus(QStringLiteral("ready"));
@@ -543,12 +585,26 @@ void WorkbenchController::applyTelemetrySnapshot(const QJsonObject &snap) {
 
     const QString newProv = snap.value(QStringLiteral("provider")).toString();
     const QString newModel = snap.value(QStringLiteral("model")).toString();
+    const QString newFmt = snap.value(QStringLiteral("api_format")).toString();
+    const QString newUrl = snap.value(QStringLiteral("base_url")).toString();
     const QString newMode = snap.value(QStringLiteral("interlock_mode")).toString();
+    const bool hasLlmFlag = snap.contains(QStringLiteral("llm_configured"));
+    const bool newLlmConfigured = hasLlmFlag ? snap.value(QStringLiteral("llm_configured")).toBool(m_llmConfigured) : m_llmConfigured;
+    const QString newLlmErr = snap.contains(QStringLiteral("llm_error")) ? snap.value(QStringLiteral("llm_error")).toString() : m_llmConfigError;
     if ((!newProv.isEmpty() && newProv != m_provider) ||
         (!newModel.isEmpty() && newModel != m_model) ||
+        (!newFmt.isEmpty() && newFmt != m_apiFormat) ||
+        (!newUrl.isEmpty() && newUrl != m_baseUrl) ||
+        (hasLlmFlag && (newLlmConfigured != m_llmConfigured || newLlmErr != m_llmConfigError)) ||
         (!newMode.isEmpty() && newMode != m_interlockMode)) {
         if (!newProv.isEmpty()) m_provider = newProv;
         if (!newModel.isEmpty()) m_model = newModel;
+        if (!newFmt.isEmpty()) m_apiFormat = newFmt;
+        if (!newUrl.isEmpty()) m_baseUrl = newUrl;
+        if (hasLlmFlag) {
+            m_llmConfigured = newLlmConfigured;
+            m_llmConfigError = newLlmErr;
+        }
         if (!newMode.isEmpty()) m_interlockMode = newMode;
         emit configChanged();
     }
@@ -664,6 +720,10 @@ void WorkbenchController::sendMessage(const QString &text) {
     if (trimmed.isEmpty() || m_turnRunning) {
         return;
     }
+    if (m_engine->isRunning() && !m_llmConfigured && !isLocalSlashCommand(trimmed)) {
+        emit aiSetupRequired(m_llmConfigError);
+        return;
+    }
     m_demoSeeded = false;
     m_lastUserText = trimmed;
     m_conversation->appendUserMessage(trimmed);
@@ -711,7 +771,7 @@ void WorkbenchController::abortTurn() {
     if (!m_engine->isRunning()) {
         return;
     }
-    m_engine->sendRequest(QStringLiteral("abort"), QJsonObject(), [this](bool, const QJsonObject &, const QString &) {
+    m_engine->sendRequest(QStringLiteral("cancel"), QJsonObject(), [this](bool, const QJsonObject &, const QString &) {
         m_conversation->finishReasoning();
         m_conversation->finishAssistantMessage();
         m_agentPhase = QStringLiteral("idle");
@@ -786,20 +846,35 @@ void WorkbenchController::openProject(const QString &pathOrUrl) {
 }
 
 void WorkbenchController::newSession() {
-    m_conversation->clear();
-    setTokenUsageText(QString());
     if (!m_engine->isRunning()) {
+        m_conversation->clear();
+        setTokenUsageText(QString());
         return;
     }
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("new"));
-    m_engine->sendRequest(QStringLiteral("sessions"), params, [this](bool ok, const QJsonObject &res, const QString &) {
-        if (ok) {
-            m_sessionId = res.value(QStringLiteral("session_id")).toString();
-            m_sessions->setCurrentSessionId(m_sessionId);
-            emit sessionChanged();
-            refreshSessions();
+    params.insert(QStringLiteral("cancel_active"), true);
+    m_engine->sendRequest(QStringLiteral("sessions"), params, [this](bool ok, const QJsonObject &res, const QString &err) {
+        if (!ok) {
+            if (!err.isEmpty()) {
+                m_conversation->addNotice(QStringLiteral("error"), err);
+            }
+            return;
         }
+        m_conversation->clear();
+        setTokenUsageText(QString());
+        if (m_turnRunning) {
+            m_turnRunning = false;
+            emit turnRunningChanged();
+            updatePollingRate();
+        }
+        m_agentPhase = QStringLiteral("idle");
+        m_currentToolTitle.clear();
+        emit agentPhaseChanged();
+        m_sessionId = res.value(QStringLiteral("session_id")).toString();
+        m_sessions->setCurrentSessionId(m_sessionId);
+        emit sessionChanged();
+        refreshSessions();
     });
 }
 
@@ -810,11 +885,20 @@ void WorkbenchController::loadSession(const QString &sessionId) {
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("load"));
     params.insert(QStringLiteral("session_id"), sessionId);
+    params.insert(QStringLiteral("cancel_active"), true);
     m_engine->sendRequest(QStringLiteral("sessions"), params, [this](bool ok, const QJsonObject &res, const QString &err) {
         if (!ok) {
             m_conversation->addNotice(QStringLiteral("error"), err);
             return;
         }
+        if (m_turnRunning) {
+            m_turnRunning = false;
+            emit turnRunningChanged();
+            updatePollingRate();
+        }
+        m_agentPhase = QStringLiteral("idle");
+        m_currentToolTitle.clear();
+        emit agentPhaseChanged();
         m_sessionId = res.value(QStringLiteral("session_id")).toString();
         m_sessions->setCurrentSessionId(m_sessionId);
         m_conversation->loadFromSessionMessages(res.value(QStringLiteral("messages")).toArray());
@@ -831,6 +915,144 @@ void WorkbenchController::refreshSessions() {
     m_engine->sendRequest(QStringLiteral("sessions"), params, [this](bool ok, const QJsonObject &res, const QString &) {
         if (ok) {
             const QString cur = res.value(QStringLiteral("current_session_id")).toString(m_sessionId);
+            m_sessions->updateSessions(res.value(QStringLiteral("sessions")).toArray(), cur);
+        }
+    });
+}
+
+void WorkbenchController::setSessionArchived(const QString &sessionId, bool archived) {
+    const QString sid = sessionId.trimmed();
+    if (sid.isEmpty()) {
+        return;
+    }
+    m_sessions->updateSessionMetaLocal(sid, true, archived, false, false, false, QString(), false, {});
+    if (!m_engine->isRunning()) {
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("update_meta"));
+    params.insert(QStringLiteral("session_id"), sid);
+    params.insert(QStringLiteral("archived"), archived);
+    m_engine->sendRequest(QStringLiteral("sessions"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        if (ok && res.contains(QStringLiteral("sessions"))) {
+            const QString cur = res.value(QStringLiteral("current_session_id")).toString(m_sessionId);
+            m_sessions->updateSessions(res.value(QStringLiteral("sessions")).toArray(), cur);
+        }
+    });
+}
+
+void WorkbenchController::setSessionPinned(const QString &sessionId, bool pinned) {
+    const QString sid = sessionId.trimmed();
+    if (sid.isEmpty()) {
+        return;
+    }
+    m_sessions->updateSessionMetaLocal(sid, false, false, true, pinned, false, QString(), false, {});
+    if (!m_engine->isRunning()) {
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("update_meta"));
+    params.insert(QStringLiteral("session_id"), sid);
+    params.insert(QStringLiteral("pinned"), pinned);
+    m_engine->sendRequest(QStringLiteral("sessions"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        if (ok && res.contains(QStringLiteral("sessions"))) {
+            const QString cur = res.value(QStringLiteral("current_session_id")).toString(m_sessionId);
+            m_sessions->updateSessions(res.value(QStringLiteral("sessions")).toArray(), cur);
+        }
+    });
+}
+
+void WorkbenchController::setSessionTags(const QString &sessionId, const QStringList &tags) {
+    const QString sid = sessionId.trimmed();
+    if (sid.isEmpty()) {
+        return;
+    }
+    QStringList cleanTags;
+    QJsonArray tagArr;
+    for (const QString &t : tags) {
+        const QString s = t.trimmed();
+        if (!s.isEmpty() && !cleanTags.contains(s)) {
+            cleanTags.append(s);
+            tagArr.append(s);
+        }
+    }
+    m_sessions->updateSessionMetaLocal(sid, false, false, false, false, false, QString(), true, cleanTags);
+    if (!m_engine->isRunning()) {
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("update_meta"));
+    params.insert(QStringLiteral("session_id"), sid);
+    params.insert(QStringLiteral("tags"), tagArr);
+    m_engine->sendRequest(QStringLiteral("sessions"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        if (ok && res.contains(QStringLiteral("sessions"))) {
+            const QString cur = res.value(QStringLiteral("current_session_id")).toString(m_sessionId);
+            m_sessions->updateSessions(res.value(QStringLiteral("sessions")).toArray(), cur);
+        }
+    });
+}
+
+void WorkbenchController::renameSession(const QString &sessionId, const QString &title) {
+    const QString sid = sessionId.trimmed();
+    if (sid.isEmpty()) {
+        return;
+    }
+    m_sessions->updateSessionMetaLocal(sid, false, false, false, false, true, title.trimmed(), false, {});
+    if (!m_engine->isRunning()) {
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("update_meta"));
+    params.insert(QStringLiteral("session_id"), sid);
+    params.insert(QStringLiteral("title"), title.trimmed());
+    m_engine->sendRequest(QStringLiteral("sessions"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        if (ok && res.contains(QStringLiteral("sessions"))) {
+            const QString cur = res.value(QStringLiteral("current_session_id")).toString(m_sessionId);
+            m_sessions->updateSessions(res.value(QStringLiteral("sessions")).toArray(), cur);
+        }
+    });
+}
+
+void WorkbenchController::deleteSession(const QString &sessionId) {
+    const QString sid = sessionId.trimmed();
+    if (sid.isEmpty()) {
+        return;
+    }
+    m_sessions->removeSessionLocal(sid);
+    const bool deletingActive = (sid == m_sessionId);
+    if (deletingActive) {
+        m_conversation->clear();
+        setTokenUsageText(QString());
+    }
+    if (!m_engine->isRunning()) {
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("delete"));
+    params.insert(QStringLiteral("session_id"), sid);
+    params.insert(QStringLiteral("cancel_active"), true);
+    m_engine->sendRequest(QStringLiteral("sessions"), params, [this, deletingActive](bool ok, const QJsonObject &res, const QString &err) {
+        if (!ok) {
+            if (!err.isEmpty()) {
+                m_conversation->addNotice(QStringLiteral("error"), err);
+            }
+            refreshSessions();
+            return;
+        }
+        const QString cur = res.value(QStringLiteral("current_session_id")).toString(m_sessionId);
+        if (deletingActive && !cur.isEmpty() && cur != m_sessionId) {
+            m_sessionId = cur;
+            if (m_turnRunning) {
+                m_turnRunning = false;
+                emit turnRunningChanged();
+                updatePollingRate();
+            }
+            m_agentPhase = QStringLiteral("idle");
+            m_currentToolTitle.clear();
+            emit agentPhaseChanged();
+            emit sessionChanged();
+        }
+        if (res.contains(QStringLiteral("sessions"))) {
             m_sessions->updateSessions(res.value(QStringLiteral("sessions")).toArray(), cur);
         }
     });
@@ -889,16 +1111,61 @@ void WorkbenchController::clearWatch() {
     }
 }
 
-void WorkbenchController::probeConnect(const QString &backend) {
+void WorkbenchController::probeConnect(const QString &backend, const QString &device) {
+    const QString reqBackend = backend.trimmed().toLower();
+    const QString reqDevice = device.trimmed();
+    if (!reqBackend.isEmpty() && m_settings) {
+        m_settings->setProbeBackend(reqBackend);
+    }
     if (!m_engine->isRunning()) {
+        const QString msg = tr("Backend engine is offline.");
+        m_probe.insert(QStringLiteral("connected"), false);
+        m_probe.insert(QStringLiteral("error"), msg);
+        emit telemetryChanged();
+        emit probeActionFinished(QStringLiteral("connect"), false, msg);
         return;
     }
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("connect"));
-    if (!backend.trimmed().isEmpty()) {
-        params.insert(QStringLiteral("backend"), backend.trimmed());
+    if (!reqBackend.isEmpty()) {
+        params.insert(QStringLiteral("backend"), reqBackend);
     }
-    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool, const QJsonObject &, const QString &) {
+    if (!reqDevice.isEmpty()) {
+        params.insert(QStringLiteral("device"), reqDevice);
+    }
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this, reqBackend, reqDevice](bool ok, const QJsonObject &res, const QString &err) {
+        if (ok) {
+            const QString dev = res.value(QStringLiteral("device")).toString(reqDevice.isEmpty() ? QStringLiteral("target") : reqDevice);
+            const QString be = res.value(QStringLiteral("backend")).toString(reqBackend.isEmpty() ? QStringLiteral("jlink") : reqBackend);
+            m_probe.insert(QStringLiteral("connected"), res.value(QStringLiteral("connected")).toBool(true));
+            if (res.value(QStringLiteral("halted")).isBool()) {
+                m_probe.insert(QStringLiteral("halted"), res.value(QStringLiteral("halted")).toBool());
+            }
+            m_probe.insert(QStringLiteral("device"), dev);
+            m_probe.insert(QStringLiteral("backend"), be);
+            m_probe.insert(QStringLiteral("interface"), res.value(QStringLiteral("interface")).toString());
+            m_probe.insert(QStringLiteral("serialNo"), res.value(QStringLiteral("serial_no")).toString());
+            m_probe.insert(QStringLiteral("error"), QString());
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("connect"), true, tr("Connected to %1 via %2").arg(dev, be));
+        } else {
+            const QString msg = err.isEmpty() ? tr("Probe connect failed") : err;
+            m_probe.insert(QStringLiteral("connected"), false);
+            if (!reqBackend.isEmpty()) {
+                m_probe.insert(QStringLiteral("backend"), reqBackend);
+            }
+            if (!reqDevice.isEmpty()) {
+                m_probe.insert(QStringLiteral("device"), reqDevice);
+            }
+            m_probe.insert(QStringLiteral("error"), msg);
+            m_engineLogs->appendEntry(
+                0,
+                static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                QStringLiteral("[probe] ") + msg,
+                QStringLiteral("error"));
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("connect"), false, msg);
+        }
         refreshSnapshot();
     });
 }
@@ -909,7 +1176,17 @@ void WorkbenchController::probeDisconnect() {
     }
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("disconnect"));
-    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool, const QJsonObject &, const QString &) {
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        if (ok) {
+            m_probe.insert(QStringLiteral("connected"), false);
+            m_probe.insert(QStringLiteral("error"), QString());
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("disconnect"), true, tr("Probe disconnected"));
+        } else if (!err.isEmpty()) {
+            m_probe.insert(QStringLiteral("error"), err);
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("disconnect"), false, err);
+        }
         refreshSnapshot();
     });
 }
@@ -920,7 +1197,18 @@ void WorkbenchController::probeHalt() {
     }
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("halt"));
-    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool, const QJsonObject &, const QString &) {
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        if (!ok) {
+            const QString msg = err.isEmpty() ? tr("Probe halt failed") : err;
+            m_probe.insert(QStringLiteral("error"), msg);
+            m_engineLogs->appendEntry(
+                0,
+                static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                QStringLiteral("[probe] ") + msg,
+                QStringLiteral("error"));
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("halt"), false, msg);
+        }
         refreshSnapshot();
     });
 }
@@ -931,7 +1219,18 @@ void WorkbenchController::probeResume() {
     }
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("resume"));
-    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool, const QJsonObject &, const QString &) {
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        if (!ok) {
+            const QString msg = err.isEmpty() ? tr("Probe resume failed") : err;
+            m_probe.insert(QStringLiteral("error"), msg);
+            m_engineLogs->appendEntry(
+                0,
+                static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                QStringLiteral("[probe] ") + msg,
+                QStringLiteral("error"));
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("resume"), false, msg);
+        }
         refreshSnapshot();
     });
 }
@@ -943,7 +1242,18 @@ void WorkbenchController::probeReset(bool haltOnReset) {
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("reset"));
     params.insert(QStringLiteral("halt_on_reset"), haltOnReset);
-    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool, const QJsonObject &, const QString &) {
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        if (!ok) {
+            const QString msg = err.isEmpty() ? tr("Probe reset failed") : err;
+            m_probe.insert(QStringLiteral("error"), msg);
+            m_engineLogs->appendEntry(
+                0,
+                static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                QStringLiteral("[probe] ") + msg,
+                QStringLiteral("error"));
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("reset"), false, msg);
+        }
         refreshSnapshot();
     });
 }
@@ -955,7 +1265,17 @@ void WorkbenchController::rttStart(int channel) {
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("rtt_start"));
     params.insert(QStringLiteral("channel"), channel);
-    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool, const QJsonObject &, const QString &) {
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        if (!ok && !err.isEmpty()) {
+            m_rtt.insert(QStringLiteral("lastError"), err);
+            m_engineLogs->appendEntry(
+                0,
+                static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                QStringLiteral("[rtt] ") + err,
+                QStringLiteral("error"));
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("rtt_start"), false, err);
+        }
         refreshSnapshot();
     });
 }
@@ -966,7 +1286,12 @@ void WorkbenchController::rttStop() {
     }
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("rtt_stop"));
-    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool, const QJsonObject &, const QString &) {
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        if (!ok && !err.isEmpty()) {
+            m_rtt.insert(QStringLiteral("lastError"), err);
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("rtt_stop"), false, err);
+        }
         refreshSnapshot();
     });
 }
@@ -997,7 +1322,17 @@ void WorkbenchController::uartStart(const QString &port, int baudrate) {
         params.insert(QStringLiteral("port"), port.trimmed());
     }
     params.insert(QStringLiteral("baudrate"), baudrate);
-    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool, const QJsonObject &, const QString &) {
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        if (!ok && !err.isEmpty()) {
+            m_uart.insert(QStringLiteral("lastError"), err);
+            m_engineLogs->appendEntry(
+                0,
+                static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                QStringLiteral("[uart] ") + err,
+                QStringLiteral("error"));
+            emit telemetryChanged();
+            emit probeActionFinished(QStringLiteral("uart_start"), false, err);
+        }
         refreshSnapshot();
     });
 }
@@ -1039,30 +1374,37 @@ void WorkbenchController::applyModelConfig(const QString &provider,
                                            const QString &model,
                                            const QString &baseUrl,
                                            const QString &apiKey,
-                                           bool saveUserConfig) {
+                                           bool saveUserConfig,
+                                           const QString &apiFormat,
+                                           const QString &extraHeaders) {
     const QString cleanProv = provider.trimmed().isEmpty() ? QStringLiteral("openai") : provider.trimmed();
     const QString cleanModel = model.trimmed();
     const QString cleanUrl = baseUrl.trimmed();
     const QString cleanKey = apiKey.trimmed();
+    const QString cleanFmt = normalizeApiFormat(apiFormat);
+    const QString cleanHeaders = extraHeaders.trimmed();
 
     if (m_settings) {
         m_settings->setProvider(cleanProv);
         m_settings->setModel(cleanModel);
         m_settings->setBaseUrl(cleanUrl);
+        m_settings->setApiFormat(cleanFmt);
+        m_settings->setExtraHeaders(cleanHeaders);
         m_settings->setRememberKey(saveUserConfig);
-        if (saveUserConfig) {
-            m_settings->setApiKey(cleanKey);
-        }
+        m_settings->setApiKey(cleanKey);
         m_settings->setMockLlm(cleanProv == QStringLiteral("mock"));
     }
 
     m_provider = cleanProv;
     m_model = cleanModel;
+    m_apiFormat = cleanFmt;
+    m_baseUrl = cleanUrl;
     emit configChanged();
 
     if (m_engine->isRunning()) {
         QJsonObject params;
         params.insert(QStringLiteral("provider"), cleanProv);
+        params.insert(QStringLiteral("api_format"), cleanFmt);
         if (!cleanModel.isEmpty()) {
             params.insert(QStringLiteral("model"), cleanModel);
         }
@@ -1072,22 +1414,97 @@ void WorkbenchController::applyModelConfig(const QString &provider,
         if (!cleanKey.isEmpty()) {
             params.insert(QStringLiteral("api_key"), cleanKey);
         }
+        params.insert(QStringLiteral("extra_headers"), cleanHeaders);
         params.insert(QStringLiteral("mock_llm"), cleanProv == QStringLiteral("mock"));
         params.insert(QStringLiteral("save_user_config"), saveUserConfig);
-        m_engine->sendRequest(QStringLiteral("configure"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        params.insert(QStringLiteral("cancel_active"), true);
+        m_engine->sendRequest(QStringLiteral("configure"), params, [this](bool ok, const QJsonObject &res, const QString &err) {
             if (ok) {
                 m_provider = res.value(QStringLiteral("provider")).toString(m_provider);
                 m_model = res.value(QStringLiteral("model")).toString(m_model);
+                m_apiFormat = res.value(QStringLiteral("api_format")).toString(m_apiFormat);
+                m_baseUrl = res.value(QStringLiteral("base_url")).toString(m_baseUrl);
+                m_llmConfigured = res.value(QStringLiteral("llm_configured")).toBool(true);
+                m_llmConfigError = res.value(QStringLiteral("llm_error")).toString();
+                emit configChanged();
+                emit modelConfigApplied(true, QString());
+            } else {
+                emit modelConfigApplied(false, err.isEmpty() ? tr("Failed to apply model configuration") : err);
+            }
+        });
+    } else {
+        m_llmConfigured = true;
+        m_llmConfigError.clear();
+        emit configChanged();
+        emit modelConfigApplied(true, QString());
+    }
+}
+
+void WorkbenchController::signInAccount(const QString &email,
+                                        const QString &gatewayUrl,
+                                        const QString &accessToken,
+                                        const QString &model,
+                                        const QString &apiFormat) {
+    const QString cleanEmail = email.trimmed();
+    const QString cleanUrl = gatewayUrl.trimmed();
+    const QString cleanToken = accessToken.trimmed();
+    const QString cleanModel = model.trimmed();
+    const QString cleanFmt = normalizeApiFormat(apiFormat);
+
+    if (cleanEmail.isEmpty() || !cleanEmail.contains(QLatin1Char('@'))) {
+        emit modelConfigApplied(false, tr("Please enter a valid account email."));
+        return;
+    }
+    const QUrl parsedUrl(cleanUrl);
+    if (!parsedUrl.isValid() ||
+        (parsedUrl.scheme() != QStringLiteral("http") && parsedUrl.scheme() != QStringLiteral("https")) ||
+        parsedUrl.host().isEmpty()) {
+        emit modelConfigApplied(false, tr("Please enter a valid http(s):// account gateway URL."));
+        return;
+    }
+    if (cleanToken.isEmpty()) {
+        emit modelConfigApplied(false, tr("Please enter your account access token."));
+        return;
+    }
+
+    if (m_settings) {
+        m_settings->setAccountEmail(cleanEmail);
+        m_settings->setAccountGatewayUrl(cleanUrl);
+    }
+    applyModelConfig(QStringLiteral("custom"), cleanModel, cleanUrl, cleanToken, true, cleanFmt, QString());
+}
+
+void WorkbenchController::signOutAccount() {
+    if (m_settings) {
+        m_settings->clearAccount();
+        m_settings->setApiKey(QString());
+        m_settings->setExtraHeaders(QString());
+    }
+    if (m_engine->isRunning()) {
+        QJsonObject params;
+        params.insert(QStringLiteral("clear_llm"), true);
+        m_engine->sendRequest(QStringLiteral("configure"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+            if (ok) {
+                m_provider = res.value(QStringLiteral("provider")).toString(QStringLiteral("unconfigured"));
+                m_model = res.value(QStringLiteral("model")).toString();
+                m_llmConfigured = res.value(QStringLiteral("llm_configured")).toBool(false);
+                m_llmConfigError = res.value(QStringLiteral("llm_error")).toString();
                 emit configChanged();
             }
         });
+    } else {
+        m_llmConfigured = false;
+        m_llmConfigError = tr("Signed out; connect an API key or sign in to continue.");
+        emit configChanged();
     }
 }
 
 void WorkbenchController::testModelConnection(const QString &provider,
                                               const QString &model,
                                               const QString &baseUrl,
-                                              const QString &apiKey) {
+                                              const QString &apiKey,
+                                              const QString &apiFormat,
+                                              const QString &extraHeaders) {
     if (!m_settings) {
         return;
     }
@@ -1097,8 +1514,11 @@ void WorkbenchController::testModelConnection(const QString &provider,
         return;
     }
 
+    const QString cleanFmt = normalizeApiFormat(apiFormat);
+
     QJsonObject params;
     params.insert(QStringLiteral("provider"), provider.trimmed());
+    params.insert(QStringLiteral("api_format"), cleanFmt);
     if (!model.trimmed().isEmpty()) {
         params.insert(QStringLiteral("model"), model.trimmed());
     }
@@ -1108,9 +1528,12 @@ void WorkbenchController::testModelConnection(const QString &provider,
     if (!apiKey.trimmed().isEmpty()) {
         params.insert(QStringLiteral("api_key"), apiKey.trimmed());
     }
+    if (!extraHeaders.trimmed().isEmpty()) {
+        params.insert(QStringLiteral("extra_headers"), extraHeaders.trimmed());
+    }
 
     m_engine->sendRequest(
-        QStringLiteral("test_connection"),
+        QStringLiteral("test_llm"),
         params,
         [this](bool ok, const QJsonObject &res, const QString &err) {
             if (!m_settings) {
@@ -1127,6 +1550,70 @@ void WorkbenchController::testModelConnection(const QString &provider,
             } else {
                 m_settings->setConnectionTestResult(
                     false, res.value(QStringLiteral("error")).toString(tr("Connection failed")));
+            }
+        },
+        15000);
+}
+
+void WorkbenchController::fetchProviderModels(const QString &provider,
+                                                const QString &baseUrl,
+                                                const QString &apiKey,
+                                                const QString &apiFormat,
+                                                const QString &extraHeaders) {
+    if (!m_settings) {
+        return;
+    }
+    m_settings->setFetchingModels(true);
+    if (!m_engine->isRunning()) {
+        m_settings->setFetchedModelsResult({}, tr("Engine is offline."));
+        return;
+    }
+
+    const QString cleanFmt = normalizeApiFormat(apiFormat);
+
+    QJsonObject params;
+    params.insert(QStringLiteral("provider"), provider.trimmed());
+    params.insert(QStringLiteral("api_format"), cleanFmt);
+    if (!baseUrl.trimmed().isEmpty()) {
+        params.insert(QStringLiteral("base_url"), baseUrl.trimmed());
+    }
+    if (!apiKey.trimmed().isEmpty()) {
+        params.insert(QStringLiteral("api_key"), apiKey.trimmed());
+    }
+    if (!extraHeaders.trimmed().isEmpty()) {
+        params.insert(QStringLiteral("extra_headers"), extraHeaders.trimmed());
+    }
+
+    m_engine->sendRequest(
+        QStringLiteral("list_models"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            if (!m_settings) {
+                return;
+            }
+            if (!ok) {
+                m_settings->setFetchedModelsResult({}, err);
+                return;
+            }
+            const bool listOk = res.value(QStringLiteral("ok")).toBool(false);
+            if (!listOk) {
+                m_settings->setFetchedModelsResult(
+                    {}, res.value(QStringLiteral("error")).toString(tr("Failed to fetch models")));
+                return;
+            }
+            QStringList models;
+            const QJsonArray arr = res.value(QStringLiteral("models")).toArray();
+            models.reserve(arr.size());
+            for (const QJsonValue &val : arr) {
+                const QString m = val.toString().trimmed();
+                if (!m.isEmpty()) {
+                    models.append(m);
+                }
+            }
+            if (models.isEmpty()) {
+                m_settings->setFetchedModelsResult({}, tr("No models returned by endpoint"));
+            } else {
+                m_settings->setFetchedModelsResult(models, QString());
             }
         },
         15000);
