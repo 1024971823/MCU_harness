@@ -122,7 +122,7 @@ Item {
                         width: inputScroll.availableWidth
                         placeholderText: root.needsAiSetup
                             ? qsTr("Connect an API or sign in to chat with Agent (/status and /help work offline)…")
-                            : qsTr("Ask MCU Harness Agent or type / for skills (Enter to send, Shift+Enter for newline)…")
+                            : qsTr("Ask a question or type / for skills (Enter to send, Shift+Enter for newline)…")
                         placeholderTextColor: Theme.textMuted
                         color: Theme.textPrimary
                         font.family: Theme.fontSans
@@ -179,75 +179,151 @@ Item {
                     }
                 }
 
-                // Bottom toolbar
+                // Quiet borderless bottom toolbar
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.s2
+                    spacing: Theme.s3
 
-                    // Skills button
-                    Chip {
-                        id: skillsBtn
-                        icon: Icons.sparkles
-                        text: "/"
-                        monospace: true
-                        checkable: false
-                        active: skillPicker.opened
-                        hue: Theme.accent
-                        tooltipText: qsTr("Skills & slash commands")
-                        onClicked: {
-                            if (skillPicker.opened) {
-                                skillPicker.close()
-                            } else {
-                                skillPicker.open()
+                    // Skills trigger
+                    Rectangle {
+                        id: skillsTrigger
+                        implicitWidth: skillsRow.implicitWidth + Theme.s2 * 2
+                        implicitHeight: 26
+                        radius: Theme.radiusSm
+                        color: skillPicker.opened || skillsHover.hovered ? Theme.bgHover : "transparent"
+
+                        HoverHandler { id: skillsHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler {
+                            onTapped: skillPicker.opened ? skillPicker.close() : skillPicker.open()
+                        }
+
+                        RowLayout {
+                            id: skillsRow
+                            anchors.centerIn: parent
+                            spacing: 4
+                            Text {
+                                text: "/"
+                                font.family: Theme.fontMono
+                                font.pixelSize: Theme.textSm
+                                font.weight: Theme.weightSemiBold
+                                color: skillPicker.opened ? Theme.accent : Theme.textMuted
                             }
+                            Text {
+                                text: qsTr("Skills")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXs
+                                font.weight: Theme.weightMedium
+                                color: skillPicker.opened || skillsHover.hovered ? Theme.textPrimary : Theme.textSecondary
+                            }
+                        }
+
+                        AppToolTip {
+                            visible: skillsHover.hovered
+                            text: qsTr("Skills & slash commands")
                         }
                     }
 
-                    // Model pill (switches to amber Connect AI callout when in Standby mode)
-                    Pill {
-                        clickable: true
-                        subtle: root.needsAiSetup
-                        dot: root.needsAiSetup
-                        icon: root.needsAiSetup ? Icons.plugZap : Icons.cpu
-                        hue: root.needsAiSetup ? Theme.hueAmber : Theme.hueIndigo
-                        text: root.needsAiSetup
-                            ? qsTr("Connect AI")
-                            : ((Workbench.provider || "mock") + " · " + (Workbench.model || "mock-model"))
-                        tooltipText: root.needsAiSetup
-                            ? qsTr("Connect API key or sign in to enable AI chat")
-                            : qsTr("Configure LLM provider & model")
-                        onClicked: root.needsAiSetup ? root.openAiConnectRequested("api") : root.openSettingsRequested("model")
+                    // Model / Connect AI borderless link
+                    Rectangle {
+                        implicitWidth: Math.min(260, modelRow.implicitWidth + Theme.s2 * 2)
+                        implicitHeight: 26
+                        radius: Theme.radiusSm
+                        color: modelHover.hovered ? Theme.bgHover : "transparent"
+
+                        HoverHandler { id: modelHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler {
+                            onTapped: root.needsAiSetup ? root.openAiConnectRequested("api") : root.openSettingsRequested("model")
+                        }
+
+                        RowLayout {
+                            id: modelRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            StatusDot {
+                                visible: root.needsAiSetup
+                                size: 6
+                                color: Theme.hueAmber
+                            }
+                            Icon {
+                                visible: !root.needsAiSetup
+                                name: Icons.cpu
+                                size: 12
+                                color: Theme.textMuted
+                            }
+                            Text {
+                                Layout.maximumWidth: 220
+                                text: root.needsAiSetup
+                                    ? qsTr("Connect AI")
+                                    : ((Workbench.provider || "mock") + " · " + (Workbench.model || "mock-model"))
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXs
+                                font.weight: root.needsAiSetup ? Theme.weightSemiBold : Theme.weightMedium
+                                color: root.needsAiSetup ? Theme.hueAmber : (modelHover.hovered ? Theme.textPrimary : Theme.textSecondary)
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        AppToolTip {
+                            visible: modelHover.hovered
+                            text: root.needsAiSetup
+                                ? qsTr("Connect API key or sign in to enable AI chat")
+                                : qsTr("Configure LLM provider & model")
+                        }
                     }
 
                     // Thinking toggle
                     IconButton {
-                        buttonSize: 28
-                        iconSize: 15
+                        buttonSize: 26
+                        iconSize: 14
                         iconName: Icons.brain
                         active: Settings.showThinking
-                        iconColor: Settings.showThinking ? Theme.hueViolet : Theme.textMuted
+                        iconColor: Settings.showThinking ? Theme.accent : Theme.textMuted
                         tooltipText: Settings.showThinking ? qsTr("Hide thinking chain") : qsTr("Show thinking chain")
                         onClicked: Settings.setShowThinking(!Settings.showThinking)
                     }
 
-                    // Interlock pill
-                    Pill {
-                        clickable: true
-                        dot: true
-                        hue: root.interlockHue
-                        icon: root.interlockIcon
-                        text: root.interlockLabel
-                        tooltipText: qsTr("Click to cycle safety interlock mode")
-                        onClicked: root.cycleInterlockMode()
+                    // Safety interlock selector
+                    Rectangle {
+                        implicitWidth: interlockRow.implicitWidth + Theme.s2 * 2
+                        implicitHeight: 26
+                        radius: Theme.radiusSm
+                        color: interlockHover.hovered ? Theme.bgHover : "transparent"
+
+                        HoverHandler { id: interlockHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: root.cycleInterlockMode() }
+
+                        RowLayout {
+                            id: interlockRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            StatusDot {
+                                size: 6
+                                color: root.interlockHue
+                            }
+                            Text {
+                                text: root.interlockLabel
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXs
+                                font.weight: Theme.weightMedium
+                                color: interlockHover.hovered ? Theme.textPrimary : Theme.textSecondary
+                            }
+                        }
+
+                        AppToolTip {
+                            visible: interlockHover.hovered
+                            text: qsTr("Click to cycle safety interlock mode")
+                        }
                     }
 
                     Item { Layout.fillWidth: true }
 
-                    // Round 36px Send / Stop crossfade button
+                    // Solid circular 32px Send / Stop button
                     Item {
                         id: actionBtn
-                        Layout.preferredWidth: 36
-                        Layout.preferredHeight: 36
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
 
                         readonly property bool interactive: Workbench.turnRunning || root.canSend
 
@@ -268,52 +344,38 @@ Item {
                             }
                         }
 
-                        // Send visual (gradient circle)
                         Rectangle {
                             id: sendCircle
                             anchors.fill: parent
-                            radius: 18
-                            opacity: Workbench.turnRunning ? 0.0 : (root.canSend ? 1.0 : 0.45)
-                            color: root.canSend ? "transparent" : Theme.bgElevated
-                            border.color: root.canSend ? Theme.alpha("#FFFFFF", 0.16) : Theme.border
+                            radius: 16
+                            opacity: Workbench.turnRunning ? 0.0 : 1.0
+                            color: !root.canSend
+                                ? Theme.bgElevated
+                                : (sendHover.hovered ? Theme.accentHover : Theme.accent)
+                            border.color: root.canSend ? "transparent" : Theme.border
                             border.width: 1
-                            gradient: root.canSend ? sendGrad : null
 
                             Behavior on opacity {
                                 NumberAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 }
                             }
-
-                            Gradient {
-                                id: sendGrad
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: Theme.brandA }
-                                GradientStop { position: 0.5; color: Theme.brandB }
-                                GradientStop { position: 1.0; color: Theme.brandC }
-                            }
-
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 18
-                                color: (root.canSend && sendHover.hovered) ? "#20FFFFFF" : "transparent"
+                            Behavior on color {
+                                ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 }
                             }
 
                             Icon {
                                 anchors.centerIn: parent
                                 name: Icons.arrowUp
-                                size: 17
+                                size: 16
                                 color: root.canSend ? Theme.textOnAccent : Theme.textMuted
                             }
                         }
 
-                        // Stop visual (rose circle)
                         Rectangle {
                             id: stopCircle
                             anchors.fill: parent
-                            radius: 18
+                            radius: 16
                             opacity: Workbench.turnRunning ? 1.0 : 0.0
                             color: sendHover.hovered ? Qt.lighter(Theme.hueRose, 1.08) : Theme.hueRose
-                            border.color: Theme.alpha("#FFFFFF", 0.18)
-                            border.width: 1
 
                             Behavior on opacity {
                                 NumberAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 }
@@ -322,7 +384,7 @@ Item {
                             Icon {
                                 anchors.centerIn: parent
                                 name: Icons.square
-                                size: 14
+                                size: 12
                                 color: Theme.textOnAccent
                             }
                         }

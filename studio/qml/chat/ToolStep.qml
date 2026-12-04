@@ -90,7 +90,7 @@ Item {
         id: card
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: 40
+        anchors.leftMargin: 0
         implicitHeight: cardCol.implicitHeight + Theme.s2 * 2 + 2
         radius: Theme.radiusLg
         color: root.expanded ? Theme.bgSurface : (cardHover.hovered ? Theme.bgHover : Theme.bgElevated)

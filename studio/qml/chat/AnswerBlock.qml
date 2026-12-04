@@ -11,16 +11,37 @@ Item {
     property string timestamp: ""
     property bool isLastAssistantAnswer: false
 
-    property bool _caretVisible: true
+    property int _shownLen: 0
     property bool _copied: false
 
-    implicitHeight: contentCol.implicitHeight
+    readonly property string _visibleText: (!streaming || !Theme.animationsEnabled || AppInfo.screenshotMode)
+        ? text
+        : text.slice(0, Math.min(text.length, _shownLen))
+
+    function syncShownLen() {
+        var len = text.length
+        if (!streaming || !Theme.animationsEnabled || AppInfo.screenshotMode) {
+            _shownLen = len
+        } else if (len < _shownLen) {
+            _shownLen = len
+        }
+    }
+
+    Component.onCompleted: _shownLen = text.length
+    onTextChanged: syncShownLen()
+    onStreamingChanged: syncShownLen()
+
+    implicitHeight: contentCol.height
 
     Timer {
-        interval: 530
+        interval: 16
         repeat: true
-        running: root.streaming && root.visible && !AppInfo.screenshotMode
-        onTriggered: root._caretVisible = !root._caretVisible
+        running: root.streaming && root.visible && Theme.animationsEnabled && !AppInfo.screenshotMode && root._shownLen < root.text.length
+        onTriggered: {
+            var targetLen = root.text.length
+            var step = Math.max(1, Math.ceil((targetLen - root._shownLen) / 4))
+            root._shownLen = Math.min(targetLen, root._shownLen + step)
+        }
     }
 
     Timer {
@@ -33,25 +54,44 @@ Item {
         id: hoverHandler
     }
 
-    ColumnLayout {
+    Column {
         id: contentCol
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.leftMargin: 40
+        width: parent.width
         spacing: Theme.s1 + 2
+
+        ShimmerText {
+            visible: root.streaming && root.text.length === 0
+            width: Math.min(implicitWidth, parent.width)
+            text: qsTr("Deep thinking…")
+            active: root.streaming && root.text.length === 0
+            fontSize: Theme.textBase
+            fontWeight: Theme.weightMedium
+            baseColor: Theme.textSecondary
+            highlightColor: Theme.textPrimary
+        }
 
         MarkdownText {
             id: mdText
-            Layout.fillWidth: true
+            visible: root.text.length > 0
+            width: parent.width
             font.pixelSize: Theme.chatTextSize
-            text: root.streaming
-                ? (root.text + (root._caretVisible ? " ▍" : ""))
-                : root.text
+            text: root._visibleText
+        }
+
+        ShimmerText {
+            visible: root.streaming && root.text.length > 0
+            width: Math.min(implicitWidth, parent.width)
+            text: qsTr("Generating…")
+            active: root.streaming && root.text.length > 0
+            fontSize: Theme.textXs
+            fontWeight: Theme.weightMedium
+            baseColor: Theme.textMuted
+            highlightColor: Theme.textPrimary
         }
 
         RowLayout {
             id: actionRow
-            Layout.fillWidth: true
+            width: parent.width
             spacing: Theme.s2
             opacity: (!root.streaming && (hoverHandler.hovered || copyBtn.hovered || retryBtn.hovered || root._copied)) ? 1.0 : 0.0
             visible: !root.streaming
