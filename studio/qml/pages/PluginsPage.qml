@@ -14,10 +14,10 @@ Item {
 
     readonly property var categories: [
         { id: "all",           label: qsTr("All"),           hue: Theme.accent },
-        { id: "hardware",      label: qsTr("Hardware"),      hue: Theme.hueAmber },
-        { id: "debug",         label: qsTr("Debug"),         hue: Theme.hueEmerald },
-        { id: "safety",        label: qsTr("Safety"),        hue: Theme.hueRose },
-        { id: "observability", label: qsTr("Observability"), hue: Theme.hueCyan }
+        { id: "hardware",      label: qsTr("Hardware"),      hue: Theme.accent },
+        { id: "debug",         label: qsTr("Debug"),         hue: Theme.accent },
+        { id: "safety",        label: qsTr("Safety"),        hue: Theme.accent },
+        { id: "observability", label: qsTr("Observability"), hue: Theme.accent }
     ]
 
     function matchesPlugin(p) {
@@ -43,141 +43,74 @@ Item {
 
         Item {
             width: scroll.availableWidth
-            implicitHeight: mainCol.implicitHeight + Theme.s6 * 2
+            implicitHeight: mainCol.implicitHeight + Theme.s8 * 2
 
             ColumnLayout {
                 id: mainCol
                 anchors.top: parent.top
                 anchors.topMargin: Theme.s6
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(parent.width - Theme.s6 * 2, 1140)
-                spacing: Theme.s6
+                width: Math.min(parent.width - Theme.s6 * 2, 1020)
+                spacing: Theme.s5
 
-                // Gradient Banner Header
-                Rectangle {
+                // Clean Header + Search
+                RowLayout {
                     Layout.fillWidth: true
-                    implicitHeight: bannerCol.implicitHeight + Theme.s5 * 2
-                    radius: Theme.radiusXl
-                    color: Theme.bgSurface
-                    border.color: Theme.border
-                    border.width: 1
-                    clip: true
-
-                    AuroraBackdrop {
-                        anchors.fill: parent
-                        animated: false
-                        intensity: 0.9
-                    }
-
-                    Rectangle {
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: Theme.radiusXl
-                        anchors.rightMargin: Theme.radiusXl
-                        height: 3
-                        radius: 1.5
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: Theme.brandA }
-                            GradientStop { position: 0.5; color: Theme.brandB }
-                            GradientStop { position: 1.0; color: Theme.brandC }
-                        }
-                    }
+                    spacing: Theme.s4
 
                     ColumnLayout {
-                        id: bannerCol
-                        anchors.fill: parent
-                        anchors.margins: Theme.s5
-                        spacing: Theme.s4
+                        Layout.fillWidth: true
+                        spacing: 2
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.s3
-
-                            IconChip {
-                                icon: Icons.plugins
-                                hue: Theme.hueCyan
-                                size: 44
-                                iconSize: 22
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 3
-
-                                Text {
-                                    text: "SEC-03 // TELEMETRY MODULES"
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: 10
-                                    font.weight: Theme.weightBold
-                                    color: Theme.accent
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Workbench Plugins")
-                                    font.family: Theme.fontSans
-                                    font.pixelSize: Theme.textXl
-                                    font.weight: Theme.weightBold
-                                    color: Theme.textPrimary
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Modular hardware telemetry, live variable sampling, RTOS inspection, and safety audit panels")
-                                    font.family: Theme.fontSans
-                                    font.pixelSize: Theme.textBase
-                                    color: Theme.textSecondary
-                                    wrapMode: Text.WordWrap
-                                }
-                            }
-
-                            Pill {
-                                icon: Icons.check
-                                hue: Theme.hueEmerald
-                                text: qsTr("%1 enabled").arg((Settings.enabledPlugins || []).length)
-                            }
+                        Text {
+                            text: qsTr("Hardware & Analysis Tools")
+                            font.family: Theme.fontSans
+                            font.pixelSize: Theme.textXl
+                            font.weight: Theme.weightSemiBold
+                            color: Theme.textPrimary
                         }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.s3
-
-                            SearchField {
-                                Layout.fillWidth: true
-                                placeholderText: qsTr("Search plugins by name, capability, or tag...")
-                                text: root.searchText
-                                onTextEdited: root.searchText = text
-                                onCleared: root.searchText = ""
-                            }
+                        Text {
+                            text: qsTr("Inspect SWD probes, Live Watch variables, RTOS tasks, RTT streams, and safety logs")
+                            font.family: Theme.fontSans
+                            font.pixelSize: Theme.textSm
+                            color: Theme.textSecondary
+                            elide: Text.ElideRight
                         }
+                    }
 
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: Theme.s2
+                    SearchField {
+                        Layout.preferredWidth: 280
+                        placeholderText: qsTr("Filter tools...")
+                        text: root.searchText
+                        onTextEdited: root.searchText = text
+                        onCleared: root.searchText = ""
+                    }
+                }
 
-                            Repeater {
-                                model: root.categories
+                // Category tabs
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Theme.s2
 
-                                delegate: Chip {
-                                    id: catChip
-                                    required property var modelData
-                                    text: modelData.label
-                                    hue: modelData.hue
-                                    checkable: false
-                                    active: root.selectedCategory === modelData.id
-                                    onClicked: root.selectedCategory = catChip.modelData.id
-                                }
-                            }
+                    Repeater {
+                        model: root.categories
+
+                        delegate: Chip {
+                            id: catChip
+                            required property var modelData
+                            text: modelData.label
+                            hue: Theme.accent
+                            checkable: false
+                            active: root.selectedCategory === modelData.id
+                            onClicked: root.selectedCategory = catChip.modelData.id
                         }
                     }
                 }
 
-                // Built-in Plugins Card Grid (min card width 280)
+                // Built-in Tools Grid
                 GridLayout {
                     Layout.fillWidth: true
-                    columns: Math.max(1, Math.floor((width + Theme.s4) / (280 + Theme.s4)))
+                    columns: Math.max(1, Math.floor((width + Theme.s4) / (300 + Theme.s4)))
                     columnSpacing: Theme.s4
                     rowSpacing: Theme.s4
 
@@ -187,7 +120,6 @@ Item {
                         delegate: Rectangle {
                             id: pluginCard
                             required property var modelData
-
                             readonly property bool enabledInSettings: PluginRegistry.isEnabled(modelData.id)
                             readonly property bool matches: root.matchesPlugin(modelData)
 
@@ -195,86 +127,47 @@ Item {
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
                             Layout.fillHeight: true
-                            implicitHeight: cardCol.implicitHeight + Theme.s4 * 2 + 8
-                            radius: Theme.radiusXl
-                            color: Theme.bgSurface
-                            border.color: cardHover.hovered ? modelData.hue : Theme.borderSubtle
+                            implicitHeight: cardCol.implicitHeight + Theme.s4 * 2
+                            radius: Theme.radiusLg
+                            color: cardHover.hovered ? Theme.bgElevated : Theme.bgSurface
+                            border.color: cardHover.hovered ? Theme.borderStrong : Theme.border
                             border.width: 1
 
-                            Behavior on border.color {
-                                ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 }
-                            }
+                            Behavior on color { ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 } }
+                            Behavior on border.color { ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 } }
                             HoverHandler { id: cardHover }
-
-                            // 6px top hue gradient strip inset cleanly inside the rounded border
-                            Rectangle {
-                                anchors.top: parent.top
-                                anchors.topMargin: 1
-                                anchors.left: parent.left
-                                anchors.leftMargin: 1
-                                anchors.right: parent.right
-                                anchors.rightMargin: 1
-                                height: 6
-                                topLeftRadius: Theme.radiusXl - 1
-                                topRightRadius: Theme.radiusXl - 1
-                                bottomLeftRadius: 0
-                                bottomRightRadius: 0
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop { position: 0.0; color: Theme.alpha(pluginCard.modelData.hue, 0.9) }
-                                    GradientStop { position: 1.0; color: pluginCard.modelData.hue }
-                                }
-                            }
 
                             ColumnLayout {
                                 id: cardCol
                                 anchors.fill: parent
                                 anchors.margins: Theme.s4
-                                anchors.topMargin: Theme.s4 + 8
                                 spacing: Theme.s3
 
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    spacing: Theme.s3
+                                    spacing: Theme.s2 + 2
 
-                                    IconChip {
-                                        icon: pluginCard.modelData.icon
-                                        hue: pluginCard.modelData.hue
-                                        size: 40
-                                        iconSize: 20
+                                    Icon {
+                                        name: pluginCard.modelData.icon
+                                        size: 16
+                                        color: Theme.accent
                                     }
 
-                                    ColumnLayout {
+                                    Text {
                                         Layout.fillWidth: true
-                                        spacing: 3
+                                        text: pluginCard.modelData.name
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textMd
+                                        font.weight: Theme.weightSemiBold
+                                        color: Theme.textPrimary
+                                        elide: Text.ElideRight
+                                    }
 
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: Theme.s2
-
-                                            Text {
-                                                Layout.fillWidth: true
-                                                text: pluginCard.modelData.name
-                                                font.family: Theme.fontSans
-                                                font.pixelSize: Theme.textMd
-                                                font.weight: Theme.weightSemiBold
-                                                color: Theme.textPrimary
-                                                elide: Text.ElideRight
-                                            }
-
-                                            Badge {
-                                                text: qsTr("Built-in")
-                                                variant: "neutral"
-                                                compact: true
-                                            }
-                                        }
-
-                                        Text {
-                                            text: "v1.0.0 · " + PluginRegistry.categoryLabel(pluginCard.modelData.category)
-                                            font.family: Theme.fontMono
-                                            font.pixelSize: Theme.textXs
-                                            color: Theme.textMuted
-                                        }
+                                    Text {
+                                        text: PluginRegistry.categoryLabel(pluginCard.modelData.category)
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        color: Theme.textMuted
                                     }
                                 }
 
@@ -285,23 +178,8 @@ Item {
                                     font.pixelSize: Theme.textSm
                                     color: Theme.textSecondary
                                     wrapMode: Text.WordWrap
-                                }
-
-                                Flow {
-                                    Layout.fillWidth: true
-                                    spacing: Theme.s1 + 2
-
-                                    Repeater {
-                                        model: pluginCard.modelData.tags || []
-
-                                        delegate: Chip {
-                                            required property string modelData
-                                            text: modelData
-                                            hue: pluginCard.modelData.hue
-                                            checkable: false
-                                            active: false
-                                        }
-                                    }
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
                                 }
 
                                 Item { Layout.fillHeight: true }
@@ -321,8 +199,8 @@ Item {
                                         Layout.fillWidth: true
                                         text: pluginCard.enabledInSettings ? qsTr("Enabled") : qsTr("Disabled")
                                         font.family: Theme.fontSans
-                                        font.pixelSize: Theme.textSm
-                                        color: pluginCard.enabledInSettings ? Theme.textPrimary : Theme.textMuted
+                                        font.pixelSize: Theme.textXs
+                                        color: pluginCard.enabledInSettings ? Theme.textSecondary : Theme.textMuted
                                     }
 
                                     AppButton {
@@ -338,22 +216,26 @@ Item {
                     }
                 }
 
-                // Coming Soon Section
+                Divider { Layout.fillWidth: true }
+
+                // Upcoming Modules
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Theme.s3
 
-                    SectionHeader {
-                        iconName: Icons.orbit
-                        title: qsTr("Coming Soon")
-                        subtitle: qsTr("Upcoming hardware observability and regression modules")
+                    Text {
+                        text: qsTr("Coming Soon")
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.textMd
+                        font.weight: Theme.weightMedium
+                        color: Theme.textPrimary
                     }
 
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: Math.max(1, Math.floor((width + Theme.s4) / (280 + Theme.s4)))
-                        columnSpacing: Theme.s4
-                        rowSpacing: Theme.s4
+                        columns: Math.max(1, Math.floor((width + Theme.s3) / (300 + Theme.s3)))
+                        columnSpacing: Theme.s3
+                        rowSpacing: Theme.s3
 
                         Repeater {
                             model: PluginRegistry.comingSoon
@@ -361,87 +243,47 @@ Item {
                             delegate: Rectangle {
                                 id: soonCard
                                 required property var modelData
+                                readonly property bool matches: root.matchesPlugin(modelData)
 
-                                visible: root.matchesPlugin(modelData)
+                                visible: matches
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 1
-                                Layout.fillHeight: true
-                                implicitHeight: soonCol.implicitHeight + Theme.s4 * 2 + 8
-                                radius: Theme.radiusXl
+                                implicitHeight: soonCol.implicitHeight + Theme.s3 * 2
+                                radius: Theme.radiusLg
                                 color: Theme.bgSurface
-                                border.color: Theme.borderSubtle
+                                border.color: Theme.border
                                 border.width: 1
                                 opacity: 0.72
-
-                                // 6px top strip inset cleanly inside the rounded border
-                                Rectangle {
-                                    anchors.top: parent.top
-                                    anchors.topMargin: 1
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 1
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 1
-                                    height: 6
-                                    topLeftRadius: Theme.radiusXl - 1
-                                    topRightRadius: Theme.radiusXl - 1
-                                    bottomLeftRadius: 0
-                                    bottomRightRadius: 0
-                                    gradient: Gradient {
-                                        orientation: Gradient.Horizontal
-                                        GradientStop { position: 0.0; color: Theme.alpha(soonCard.modelData.hue, 0.75) }
-                                        GradientStop { position: 1.0; color: soonCard.modelData.hue }
-                                    }
-                                }
 
                                 ColumnLayout {
                                     id: soonCol
                                     anchors.fill: parent
-                                    anchors.margins: Theme.s4
-                                    anchors.topMargin: Theme.s4 + 8
-                                    spacing: Theme.s3
+                                    anchors.margins: Theme.s3
+                                    spacing: Theme.s1 + 2
 
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: Theme.s3
+                                        spacing: Theme.s2
 
-                                        IconChip {
-                                            icon: soonCard.modelData.icon
-                                            hue: soonCard.modelData.hue
-                                            size: 40
-                                            iconSize: 20
+                                        Icon {
+                                            name: soonCard.modelData.icon
+                                            size: 15
+                                            color: Theme.textSecondary
                                         }
-
-                                        ColumnLayout {
+                                        Text {
                                             Layout.fillWidth: true
-                                            spacing: 3
-
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: Theme.s2
-
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    text: soonCard.modelData.name
-                                                    font.family: Theme.fontSans
-                                                    font.pixelSize: Theme.textMd
-                                                    font.weight: Theme.weightSemiBold
-                                                    color: Theme.textPrimary
-                                                    elide: Text.ElideRight
-                                                }
-
-                                                Badge {
-                                                    text: qsTr("Soon")
-                                                    variant: "purple"
-                                                    compact: true
-                                                }
-                                            }
-
-                                            Text {
-                                                text: PluginRegistry.categoryLabel(soonCard.modelData.category)
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: Theme.textXs
-                                                color: Theme.textMuted
-                                            }
+                                            text: soonCard.modelData.name
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: Theme.textSm
+                                            font.weight: Theme.weightMedium
+                                            color: Theme.textPrimary
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            text: qsTr("Planned")
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: Theme.textXs
+                                            color: Theme.textMuted
                                         }
                                     }
 
@@ -449,29 +291,12 @@ Item {
                                         Layout.fillWidth: true
                                         text: soonCard.modelData.description
                                         font.family: Theme.fontSans
-                                        font.pixelSize: Theme.textSm
+                                        font.pixelSize: Theme.textXs
                                         color: Theme.textSecondary
                                         wrapMode: Text.WordWrap
+                                        maximumLineCount: 2
+                                        elide: Text.ElideRight
                                     }
-
-                                    Flow {
-                                        Layout.fillWidth: true
-                                        spacing: Theme.s1 + 2
-
-                                        Repeater {
-                                            model: soonCard.modelData.tags || []
-
-                                            delegate: Chip {
-                                                required property string modelData
-                                                text: modelData
-                                                hue: soonCard.modelData.hue
-                                                checkable: false
-                                                active: false
-                                            }
-                                        }
-                                    }
-
-                                    Item { Layout.fillHeight: true }
                                 }
                             }
                         }

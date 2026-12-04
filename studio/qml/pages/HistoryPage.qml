@@ -16,7 +16,6 @@ Item {
 
     readonly property var presetTags: ["HardFault", "Bring-Up", "DMA", "RTOS", "HIL", "Verified"]
 
-    // Collect distinct tags across all sessions + presets for filtering
     property int _sessRev: 0
     Item {
         visible: false
@@ -70,49 +69,32 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.topMargin: Theme.s6
                 anchors.bottomMargin: Theme.s6
-                width: Math.min(parent.width - Theme.s6 * 2, 1020)
+                width: Math.min(parent.width - Theme.s6 * 2, 920)
                 spacing: Theme.s4
 
-                // Header
+                // Clean Header
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.s3
-
-                    IconChip {
-                        icon: Icons.history
-                        hue: Theme.accent
-                        size: 38
-                        iconSize: 19
-                    }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
 
                         Text {
-                            text: "SEC-04 // SESSION ARCHIVE"
-                            font.family: Theme.fontMono
-                            font.pixelSize: 10
-                            font.weight: Theme.weightBold
-                            color: Theme.accent
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: qsTr("Conversation Archive & Marks")
+                            text: qsTr("Session Archive")
                             font.family: Theme.fontSans
                             font.pixelSize: Theme.textXl
-                            font.weight: Theme.weightBold
+                            font.weight: Theme.weightSemiBold
                             color: Theme.textPrimary
                         }
 
                         Text {
-                            Layout.fillWidth: true
-                            text: qsTr("Pin, tag, rename, archive, or resume engineering sessions under .mcu-harness/sessions/")
+                            text: qsTr("Pin important runs, organize by tag, or archive completed sessions")
                             font.family: Theme.fontSans
                             font.pixelSize: Theme.textSm
                             color: Theme.textSecondary
-                            wrapMode: Text.WordWrap
+                            elide: Text.ElideRight
                         }
                     }
 
@@ -127,8 +109,7 @@ Item {
                     GradientButton {
                         buttonSize: "sm"
                         iconName: Icons.squarePen
-                        text: qsTr("New thread")
-                        shortcutText: "Ctrl+N"
+                        text: qsTr("New Thread")
                         onClicked: {
                             Workbench.newSession()
                             root.sessionOpened()
@@ -136,22 +117,17 @@ Item {
                     }
                 }
 
-                // Search + Archive Status Chips + Tag Filter Chips
+                // Search & Filter Bar
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Theme.s2
 
-                    RowLayout {
+                    SearchField {
                         Layout.fillWidth: true
-                        spacing: Theme.s3
-
-                        SearchField {
-                            Layout.fillWidth: true
-                            placeholderText: qsTr("Search sessions by ID, title, preview, or tag...")
-                            text: root.searchText
-                            onTextEdited: root.searchText = text
-                            onCleared: root.searchText = ""
-                        }
+                        placeholderText: qsTr("Search sessions by ID, title, preview, or tag...")
+                        text: root.searchText
+                        onTextEdited: root.searchText = text
+                        onCleared: root.searchText = ""
                     }
 
                     Flow {
@@ -160,17 +136,17 @@ Item {
 
                         Repeater {
                             model: [
-                                { id: "all",      label: qsTr("All"),      hue: Theme.hueIndigo },
-                                { id: "active",   label: qsTr("Active"),   hue: Theme.hueEmerald },
-                                { id: "pinned",   label: qsTr("Pinned"),   hue: Theme.accent },
-                                { id: "archived", label: qsTr("Archived"), hue: Theme.hueSlate }
+                                { id: "all",      label: qsTr("All") },
+                                { id: "active",   label: qsTr("In Progress") },
+                                { id: "pinned",   label: qsTr("Pinned") },
+                                { id: "archived", label: qsTr("Archived") }
                             ]
 
                             delegate: Chip {
                                 id: stChip
                                 required property var modelData
                                 text: modelData.label
-                                hue: modelData.hue
+                                hue: Theme.accent
                                 checkable: false
                                 active: root.archiveFilter === modelData.id
                                 onClicked: root.archiveFilter = stChip.modelData.id
@@ -225,7 +201,7 @@ Item {
                         id: sessList
                         visible: count > 0
                         anchors.fill: parent
-                        spacing: Theme.s2 + 2
+                        spacing: Theme.s2
                         clip: true
                         model: Workbench.sessionsModel
                         ScrollBar.vertical: AppScrollBar {}
@@ -264,15 +240,13 @@ Item {
 
                             visible: matches
                             width: sessList.width
-                            height: visible ? rowLayout.implicitHeight + Theme.s4 * 2 : 0
-                            radius: Theme.radiusLg + 2
-                            opacity: archived && !rowHover.containsMouse ? 0.80 : 1.0
-                            color: sessRow.isCurrent
-                                ? Theme.alpha(Theme.accent, Theme.isDark ? 0.12 : 0.08)
-                                : (rowHover.containsMouse ? Theme.bgHover : Theme.bgSurface)
+                            height: visible ? rowLayout.implicitHeight + Theme.s3 * 2 + 4 : 0
+                            radius: Theme.radiusLg
+                            opacity: archived && !rowHover.containsMouse ? 0.72 : 1.0
+                            color: rowHover.containsMouse ? Theme.bgElevated : Theme.bgSurface
                             border.color: sessRow.isCurrent
                                 ? Theme.alpha(Theme.accent, 0.55)
-                                : (sessRow.pinned ? Theme.alpha(Theme.accent, 0.32) : (rowHover.containsMouse ? Theme.borderStrong : Theme.borderSubtle))
+                                : (rowHover.containsMouse ? Theme.borderStrong : Theme.border)
                             border.width: 1
 
                             Behavior on color { ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 } }
@@ -289,35 +263,22 @@ Item {
                                 }
                             }
 
-                            // Active or Pinned indicator bar
-                            Rectangle {
-                                visible: sessRow.isCurrent || sessRow.pinned
-                                anchors.left: parent.left
-                                anchors.top: parent.top
-                                anchors.bottom: parent.bottom
-                                anchors.margins: Theme.s2
-                                width: 3
-                                radius: 2
-                                color: sessRow.isCurrent ? Theme.accent : Theme.hueAmber
-                            }
-
                             RowLayout {
                                 id: rowLayout
                                 anchors.fill: parent
-                                anchors.margins: Theme.s4
-                                anchors.leftMargin: (sessRow.isCurrent || sessRow.pinned) ? Theme.s4 + 4 : Theme.s4
+                                anchors.margins: Theme.s3 + 2
                                 spacing: Theme.s3
 
-                                IconChip {
-                                    icon: sessRow.pinned ? Icons.pin : (sessRow.archived ? Icons.box : Icons.messageSquare)
-                                    hue: sessRow.isCurrent ? Theme.accent : (sessRow.pinned ? Theme.hueAmber : (sessRow.archived ? Theme.hueSlate : Theme.hueIndigo))
-                                    size: 38
-                                    iconSize: 18
+                                StatusDot {
+                                    size: 7
+                                    color: sessRow.isCurrent
+                                        ? Theme.accent
+                                        : (sessRow.pinned ? Theme.accent : (sessRow.archived ? Theme.textMuted : Theme.hueEmerald))
                                 }
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    spacing: 5
+                                    spacing: 3
 
                                     RowLayout {
                                         Layout.fillWidth: true
@@ -328,117 +289,88 @@ Item {
                                             text: sessRow.displayTitle
                                             font.family: Theme.fontSans
                                             font.pixelSize: Theme.textMd
-                                            font.weight: Theme.weightSemiBold
+                                            font.weight: sessRow.isCurrent || sessRow.pinned ? Theme.weightSemiBold : Theme.weightMedium
                                             color: Theme.textPrimary
                                             elide: Text.ElideRight
                                         }
 
-                                        Pill {
+                                        Badge {
                                             visible: sessRow.isCurrent
-                                            dot: true
-                                            hue: Theme.accent
-                                            text: qsTr("Active")
+                                            text: qsTr("Current")
+                                            variant: "accent"
                                             compact: true
                                         }
 
-                                        Pill {
-                                            visible: sessRow.pinned
-                                            icon: Icons.pin
-                                            hue: Theme.hueAmber
-                                            text: qsTr("Pinned")
-                                            compact: true
-                                        }
-
-                                        Pill {
+                                        Badge {
                                             visible: sessRow.archived
-                                            icon: Icons.box
-                                            hue: Theme.hueSlate
                                             text: qsTr("Archived")
+                                            variant: "neutral"
                                             compact: true
+                                        }
+
+                                        Text {
+                                            text: sessRow.relativeTime
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: Theme.textXs
+                                            color: Theme.textMuted
                                         }
                                     }
 
-                                    // Tags strip + metadata
-                                    Flow {
+                                    Text {
+                                        visible: sessRow.title.length > 0 && sessRow.preview.length > 0 && sessRow.preview !== sessRow.title
                                         Layout.fillWidth: true
-                                        spacing: Theme.s1 + 2
+                                        text: sessRow.preview
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        color: Theme.textSecondary
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Flow {
+                                        visible: (sessRow.tags && sessRow.tags.length > 0) || true
+                                        Layout.fillWidth: true
+                                        spacing: Theme.s2
 
                                         Repeater {
                                             model: sessRow.tags || []
 
-                                            delegate: Rectangle {
-                                                id: tgChip
+                                            delegate: Text {
+                                                id: tgTxt
                                                 required property string modelData
-                                                implicitWidth: tgRow.implicitWidth + Theme.s2
-                                                implicitHeight: 20
-                                                radius: Theme.radiusSm + 1
-                                                color: Theme.alpha(Theme.hueCyan, Theme.isDark ? 0.14 : 0.10)
-                                                border.color: Theme.alpha(Theme.hueCyan, 0.35)
-                                                border.width: 1
+                                                text: "#" + modelData
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: Theme.textXs
+                                                color: Theme.hueCyan
 
-                                                RowLayout {
-                                                    id: tgRow
-                                                    anchors.centerIn: parent
-                                                    spacing: 4
-
-                                                    Text {
-                                                        text: "#" + tgChip.modelData
-                                                        font.family: Theme.fontMono
-                                                        font.pixelSize: 10
-                                                        color: Theme.hueCyan
-                                                    }
-
-                                                    IconButton {
-                                                        buttonSize: 14
-                                                        iconSize: 9
-                                                        iconName: Icons.close
-                                                        tooltipText: qsTr("Remove tag")
-                                                        onClicked: {
-                                                            var next = []
-                                                            var curList = sessRow.tags || []
-                                                            for (var k = 0; k < curList.length; ++k) {
-                                                                if (curList[k] !== tgChip.modelData) next.push(curList[k])
-                                                            }
-                                                            Workbench.setSessionTags(sessRow.sessionId, next)
-                                                        }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        var next = (sessRow.tags || []).slice()
+                                                        var idx = next.indexOf(tgTxt.modelData)
+                                                        if (idx >= 0) next.splice(idx, 1)
+                                                        Workbench.setSessionTags(sessRow.sessionId, next)
                                                     }
                                                 }
                                             }
                                         }
 
-                                        Rectangle {
-                                            implicitWidth: idTxt.implicitWidth + Theme.s2
-                                            implicitHeight: 20
-                                            radius: Theme.radiusSm
-                                            color: Theme.bgElevated
-                                            border.color: Theme.borderSubtle
-                                            border.width: 1
-
-                                            Text {
-                                                id: idTxt
-                                                anchors.centerIn: parent
-                                                text: sessRow.sessionId
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: 10
-                                                color: Theme.textMuted
-                                            }
-                                        }
-
                                         Text {
-                                            text: "·  " + qsTr("%1 messages").arg(sessRow.messageCount) + "  ·  " + sessRow.relativeTime + (sessRow.updatedAtText && sessRow.updatedAtText !== "-" ? (" (" + sessRow.updatedAtText + ")") : "")
-                                            font.family: Theme.fontSans
+                                            text: qsTr("%1 turns · %2")
+                                                .arg(sessRow.messageCount)
+                                                .arg(sessRow.updatedAtText.length > 0 ? sessRow.updatedAtText : sessRow.sessionId)
+                                            font.family: Theme.fontMono
                                             font.pixelSize: Theme.textXs
                                             color: Theme.textMuted
                                         }
                                     }
                                 }
 
-                                // Mark / Tag / Archive / Delete / Open Action Controls
                                 RowLayout {
                                     spacing: Theme.s1
 
                                     IconButton {
-                                        buttonSize: 30
+                                        buttonSize: 28
                                         iconSize: 14
                                         iconName: Icons.pin
                                         active: sessRow.pinned
@@ -453,7 +385,7 @@ Item {
 
                                     IconButton {
                                         id: tagBtn
-                                        buttonSize: 30
+                                        buttonSize: 28
                                         iconSize: 14
                                         iconName: Icons.hash
                                         active: tagPopup.opened
@@ -484,11 +416,11 @@ Item {
                                                 spacing: Theme.s2
 
                                                 Text {
-                                                    text: qsTr("RENAME & TAG SESSION")
-                                                    font.family: Theme.fontMono
-                                                    font.pixelSize: 10
-                                                    font.weight: Theme.weightBold
-                                                    color: Theme.textMuted
+                                                    text: qsTr("Rename & tag session")
+                                                    font.family: Theme.fontSans
+                                                    font.pixelSize: Theme.textXs
+                                                    font.weight: Theme.weightSemiBold
+                                                    color: Theme.textSecondary
                                                 }
 
                                                 RowLayout {
@@ -522,7 +454,7 @@ Item {
                                                     text: qsTr("Quick Tags")
                                                     font.family: Theme.fontSans
                                                     font.pixelSize: Theme.textXs
-                                                    font.weight: Theme.weightSemiBold
+                                                    font.weight: Theme.weightMedium
                                                     color: Theme.textSecondary
                                                 }
 
@@ -589,7 +521,7 @@ Item {
                                     }
 
                                     IconButton {
-                                        buttonSize: 30
+                                        buttonSize: 28
                                         iconSize: 14
                                         iconName: sessRow.archived ? Icons.rotateCcw : Icons.box
                                         iconColor: sessRow.archived ? Theme.hueEmerald : Theme.textSecondary
@@ -602,7 +534,7 @@ Item {
                                     }
 
                                     IconButton {
-                                        buttonSize: 30
+                                        buttonSize: 28
                                         iconSize: 14
                                         iconName: Icons.trash
                                         danger: true

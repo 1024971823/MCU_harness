@@ -17,7 +17,7 @@ Rectangle {
     signal toastRequested(string msg, string level)
 
     function clampWidth(w) {
-        return Math.max(360, Math.min(760, Math.round(w)))
+        return Math.max(360, Math.min(720, Math.round(w)))
     }
 
     property int targetWidth: clampWidth(Settings.pluginPanelWidth || Theme.pluginPanelDefaultWidth)
@@ -27,7 +27,7 @@ Rectangle {
     Behavior on animatedWidth {
         enabled: Theme.animationsEnabled && !resizeHandle.active
         NumberAnimation {
-            duration: 220
+            duration: 200
             easing.type: Theme.easingType
         }
     }
@@ -48,7 +48,6 @@ Rectangle {
 
     readonly property var pluginMeta: PluginRegistry.byId(activePlugin) || PluginRegistry.plugins[0]
 
-    // Internal Component declarations for the 6 built-in plugins
     Component { id: probeComp; ProbePlugin {} }
     Component { id: watchComp; WatchPlugin {} }
     Component { id: rtosComp; RtosPlugin {} }
@@ -68,7 +67,19 @@ Rectangle {
         }
     }
 
-    // Left hairline border
+    function shortTabName(p) {
+        if (!p) return ""
+        switch (p.id) {
+        case "probe":   return qsTr("Probe")
+        case "watch":   return qsTr("Watch")
+        case "rtos":    return "RTOS"
+        case "console": return qsTr("Console")
+        case "audit":   return qsTr("Audit")
+        case "engine":  return qsTr("Logs")
+        default:        return p.name
+        }
+    }
+
     Divider {
         anchors.left: parent.left
         anchors.top: parent.top
@@ -82,7 +93,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: 5
+        width: 4
         z: 2
         orientation: Qt.Vertical
 
@@ -94,7 +105,6 @@ Rectangle {
         }
     }
 
-    // Fixed targetWidth inner wrapper prevents content squishing during slide animation
     ColumnLayout {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -103,24 +113,11 @@ Rectangle {
         width: Math.max(356, root.targetWidth - 4)
         spacing: 0
 
-        // Top Inspector Header + Maximize / Close
-        PanelHeader {
-            Layout.fillWidth: true
-            icon: root.pluginMeta ? root.pluginMeta.icon : Icons.cpu
-            hue: root.pluginMeta ? root.pluginMeta.hue : Theme.hueAmber
-            title: root.pluginMeta ? root.pluginMeta.name : qsTr("Telemetry")
-            maximizable: true
-            maximized: false
-            closable: true
-            onMaximizeRequested: root.maximizeRequested()
-            onCloseRequested: root.closeRequested()
-        }
-
-        // Built-in Rhine Telemetry Tab Strip (replaces separate right PluginBar rail)
+        // Single Clean Drawer Header: Underline Tab Bar + Maximize / Close
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 34
-            color: Theme.bgSidebar
+            implicitHeight: 40
+            color: Theme.bgPanel
 
             Divider {
                 anchors.left: parent.left
@@ -129,80 +126,88 @@ Rectangle {
                 height: 1
             }
 
-            Flickable {
+            RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: Theme.s2
                 anchors.rightMargin: Theme.s2
-                contentWidth: tabRow.implicitWidth
-                contentHeight: height
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
+                spacing: Theme.s1
 
-                RowLayout {
-                    id: tabRow
-                    height: parent.height
-                    spacing: 2
+                Flickable {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: tabRow.implicitWidth
+                    contentHeight: height
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
 
-                    Repeater {
-                        model: PluginRegistry.plugins
+                    RowLayout {
+                        id: tabRow
+                        height: parent.height
+                        spacing: 2
 
-                        delegate: Rectangle {
-                            id: tabBtn
-                            required property var modelData
-                            readonly property bool isSelected: root.activePlugin === modelData.id
-                            readonly property bool pluginEnabled: PluginRegistry.isEnabled(modelData.id)
+                        Repeater {
+                            model: PluginRegistry.plugins
 
-                            visible: pluginEnabled || isSelected
-                            Layout.preferredHeight: 33
-                            implicitWidth: tabInner.implicitWidth + Theme.s2 + 6
-                            color: isSelected
-                                ? Theme.bgSurface
-                                : (tabHover.hovered ? Theme.bgHover : "transparent")
-                            radius: Theme.radiusSm
+                            delegate: Item {
+                                id: tabBtn
+                                required property var modelData
+                                readonly property bool isSelected: root.activePlugin === modelData.id
+                                readonly property bool pluginEnabled: PluginRegistry.isEnabled(modelData.id)
 
-                            Behavior on color {
-                                ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 }
-                            }
+                                visible: pluginEnabled || isSelected
+                                Layout.fillHeight: true
+                                implicitWidth: tabInner.implicitWidth + Theme.s2 + 4
 
-                            HoverHandler {
-                                id: tabHover
-                                cursorShape: Qt.PointingHandCursor
-                            }
-                            TapHandler {
-                                onTapped: root.pluginSelected(tabBtn.modelData.id)
-                            }
+                                HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: root.pluginSelected(tabBtn.modelData.id) }
 
-                            RowLayout {
-                                id: tabInner
-                                anchors.centerIn: parent
-                                spacing: 4
+                                RowLayout {
+                                    id: tabInner
+                                    anchors.centerIn: parent
+                                    spacing: 4
 
-                                Icon {
-                                    name: tabBtn.modelData.icon
-                                    size: 12
-                                    color: tabBtn.isSelected ? tabBtn.modelData.hue : Theme.textMuted
+                                    Icon {
+                                        name: tabBtn.modelData.icon
+                                        size: 12
+                                        color: tabBtn.isSelected ? Theme.accent : Theme.textMuted
+                                    }
+
+                                    Text {
+                                        text: root.shortTabName(tabBtn.modelData)
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        font.weight: tabBtn.isSelected ? Theme.weightSemiBold : Theme.weightMedium
+                                        color: tabBtn.isSelected ? Theme.textPrimary : (tabHover.hovered ? Theme.textPrimary : Theme.textSecondary)
+                                    }
                                 }
 
-                                Text {
-                                    text: tabBtn.modelData.name
-                                    font.family: Theme.fontSans
-                                    font.pixelSize: Theme.textXs
-                                    font.weight: tabBtn.isSelected ? Theme.weightSemiBold : Theme.weightMedium
-                                    color: tabBtn.isSelected ? Theme.textPrimary : Theme.textSecondary
+                                Rectangle {
+                                    visible: tabBtn.isSelected
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 2
+                                    color: Theme.accent
                                 }
-                            }
-
-                            // Active Rhine bottom indicator
-                            Rectangle {
-                                visible: tabBtn.isSelected
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                height: 2
-                                color: tabBtn.modelData.hue
                             }
                         }
                     }
+                }
+
+                IconButton {
+                    buttonSize: 26
+                    iconSize: 13
+                    iconName: Icons.maximize2
+                    tooltipText: qsTr("Maximize Panel")
+                    onClicked: root.maximizeRequested()
+                }
+
+                IconButton {
+                    buttonSize: 26
+                    iconSize: 13
+                    iconName: Icons.close
+                    tooltipText: qsTr("Close Panel")
+                    onClicked: root.closeRequested()
                 }
             }
         }
@@ -231,7 +236,7 @@ Rectangle {
                 property: "opacity"
                 from: 0.0
                 to: 1.0
-                duration: 160
+                duration: 150
                 easing.type: Theme.easingType
             }
         }
