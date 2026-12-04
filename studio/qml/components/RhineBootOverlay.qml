@@ -4,7 +4,8 @@ import McuStudio
 
 Item {
     id: root
-    property bool active: !AppInfo.screenshotMode
+    // Open immediately into the live workspace by default; replayable anytime via Command Palette
+    property bool active: false
     visible: active && !AppInfo.screenshotMode
     z: 9999
 

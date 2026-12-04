@@ -250,6 +250,7 @@ set(STUDIO_QML_FILES
     qml/components/AuroraBackdrop.qml
     qml/components/AgentOrb.qml
     qml/components/TypingDots.qml
+    qml/components/ShimmerText.qml
     qml/components/PanelHeader.qml
     qml/components/SearchField.qml
     qml/components/ResizeHandle.qml
