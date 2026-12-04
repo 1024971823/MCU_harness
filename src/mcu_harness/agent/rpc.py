@@ -745,9 +745,83 @@ class RpcBridge:
                 "source": "uart",
             }
 
+        if action == "flash":
+            raw_fw = params.get("firmware_path") or eff_elf
+            if not raw_fw or not str(raw_fw).strip():
+                raise RpcError("No firmware file specified and no .elf discovered in project")
+            fw_cand = Path(str(raw_fw).strip()).expanduser()
+            if not fw_cand.is_absolute():
+                fw_cand = Path(self.runtime.project_dir) / fw_cand
+            resolved_fw = fw_cand.resolve()
+            if not resolved_fw.is_file():
+                raise RpcError(f"Firmware file not found: {resolved_fw}")
+
+            raw_addr = params.get("address")
+            load_addr: int | None = None
+            if raw_addr is not None and str(raw_addr).strip():
+                if isinstance(raw_addr, bool):
+                    raise RpcError("Invalid 'address' for flash")
+                if isinstance(raw_addr, int):
+                    load_addr = raw_addr
+                else:
+                    try:
+                        load_addr = int(str(raw_addr).strip().replace("_", ""), 0)
+                    except ValueError as exc:
+                        raise RpcError(f"Invalid flash address {raw_addr!r}") from exc
+            if load_addr is None and resolved_fw.suffix.lower() == ".bin" and t_cfg and t_cfg.flash_base is not None:
+                load_addr = t_cfg.flash_base
+
+            verify = bool(params.get("verify", True))
+            reset_after = bool(params.get("reset_after", True))
+            run_after = bool(params.get("run_after", True))
+
+            dec = self.runtime.safety_guard.check_flash(
+                str(resolved_fw),
+                device=eff_dev,
+                config=prof.safety if prof else None,
+                confirmed=True,
+            )
+            if not dec.allowed:
+                raise RpcError(dec.reason)
+
+            rtt_st = self.runtime.rtt_collector.status()
+            rtt_was_running = bool(rtt_st.running)
+            rtt_channel = int(rtt_st.channel)
+            if rtt_was_running:
+                try:
+                    self.runtime.rtt_collector.stop()
+                except Exception:
+                    pass
+
+            with self.runtime.probe_manager.session(
+                device=eff_dev,
+                backend=eff_backend,
+                openocd_interface=t_cfg.openocd_interface if t_cfg else None,
+                openocd_target=t_cfg.openocd_target if t_cfg else None,
+            ) as probe:
+                res = probe.flash(
+                    resolved_fw,
+                    address=load_addr,
+                    verify=verify,
+                    reset_after=reset_after,
+                    run_after=run_after,
+                )
+
+            if rtt_was_running and run_after:
+                try:
+                    self.runtime.rtt_collector.start(
+                        channel=rtt_channel,
+                        elf_path=eff_elf,
+                        device=eff_dev,
+                    )
+                except Exception:
+                    pass
+
+            return {"action": "flash", **res.to_dict()}
+
         raise RpcError(
             f"Unknown probe action {action!r} "
-            "(expected info/connect/disconnect/halt/resume/reset/"
+            "(expected info/connect/disconnect/halt/resume/reset/flash/"
             "rtt_start/rtt_stop/rtt_write/uart_start/uart_stop/uart_write)"
         )
 

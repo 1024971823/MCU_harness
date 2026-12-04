@@ -1304,5 +1304,50 @@ class TestDesktopLauncher(unittest.TestCase):
         self.assertIn("--mock-llm", called_cmd)
 
 
+class TestProbeFlashRpc(unittest.TestCase):
+    def test_probe_flash_rpc_elf_and_bin_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _create_temp_mcu_project(Path(tmp), name="STM32H563ZI")
+            fw_elf = proj / "build" / "test_fw.elf"
+            fw_elf.parent.mkdir(parents=True, exist_ok=True)
+            fw_elf.write_bytes(b"\x7fELF\x01\x01\x01" + b"\x00" * 64)
+            fw_bin = proj / "build" / "test_fw.bin"
+            fw_bin.write_bytes(b"\x00\x00\x0a\x20\x45\x24\x01\x08" + b"\xff" * 24)
+
+            probe = MockProbe(device="STM32H563ZI")
+            probe.connect()
+            pm = ProbeManager()
+            pm.set_probe(probe)
+            guard = SafetyGuard()
+            runtime = AgentRuntime(
+                project_dir=str(proj),
+                provider=MockLlmProvider(),
+                interlock=HarnessInterlock(mode="interactive", safety_guard=guard),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=guard,
+                persist_sessions=False,
+            )
+            bridge = RpcBridge(runtime)
+
+            resp1 = bridge.handle_request(
+                {"id": 101, "method": "probe", "params": {"action": "flash", "firmware_path": str(fw_elf)}}
+            )
+            self.assertTrue(resp1["ok"], msg=resp1)
+            self.assertEqual(resp1["result"]["action"], "flash")
+            self.assertTrue(resp1["result"]["success"])
+            self.assertEqual(len(probe.flashed_images), 1)
+
+            # .bin 未传 address 时自动使用目标芯片 flash_base (0x08000000)
+            resp2 = bridge.handle_request(
+                {"id": 102, "method": "probe", "params": {"action": "flash", "firmware_path": "build/test_fw.bin"}}
+            )
+            self.assertTrue(resp2["ok"], msg=resp2)
+            self.assertEqual(resp2["result"]["address"], "0x08000000")
+            self.assertEqual(len(probe.flashed_images), 2)
+            self.assertGreaterEqual(len(guard.recent_audit(limit=10)), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

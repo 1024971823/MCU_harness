@@ -12,6 +12,7 @@ from __future__ import annotations
 import ctypes
 import os
 import shutil
+import struct
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -795,7 +796,7 @@ class JLinkProbe(DebugProbe):
             return FlashResult(
                 success=True,
                 firmware_path=str(p),
-                bytes_written=int(written) if isinstance(written, int) and written >= 0 else p.stat().st_size,
+                bytes_written=int(written) if isinstance(written, int) and written > 0 else _estimate_firmware_bytes(p),
                 address=f"0x{address:08X}" if address is not None else "auto(.elf/.hex)",
                 verified=verify,
                 reset_performed=reset_after,
@@ -845,3 +846,27 @@ class JLinkProbe(DebugProbe):
     def _require_connected(self) -> None:
         if not self.is_connected():
             raise ProbeError("J-Link is not connected (call connect() first)")
+
+
+def _estimate_firmware_bytes(p: Path) -> int:
+    try:
+        raw = p.read_bytes()
+        if len(raw) >= 52 and raw[:4] == b"\x7fELF" and raw[4] == 1 and raw[5] == 1:
+            e_phoff = struct.unpack_from("<I", raw, 28)[0]
+            e_phentsize, e_phnum = struct.unpack_from("<HH", raw, 42)
+            total = 0
+            for idx in range(e_phnum):
+                off = e_phoff + idx * e_phentsize
+                if off + 32 > len(raw):
+                    break
+                p_type, _p_off, _p_va, _p_pa, p_filesz, _p_msz, _p_flg, _p_aln = struct.unpack_from("<8I", raw, off)
+                if p_type == 1 and p_filesz > 0:
+                    total += p_filesz
+            if total > 0:
+                return total
+    except OSError:
+        pass
+    try:
+        return int(p.stat().st_size)
+    except OSError:
+        return 0
