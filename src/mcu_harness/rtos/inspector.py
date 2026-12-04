@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -120,6 +121,8 @@ class RtosReport:
     pointer_size: int = 4
     dwarf_resolved: bool = True
     truncated: bool = False
+    elf_mismatch: bool = False
+    elf_mismatch_detail: str | None = None
 
     @property
     def summary(self) -> dict[str, Any]:
@@ -147,6 +150,8 @@ class RtosReport:
             "pointer_size": self.pointer_size,
             "dwarf_resolved": self.dwarf_resolved,
             "truncated": self.truncated,
+            "elf_mismatch": self.elf_mismatch,
+            "elf_mismatch_detail": self.elf_mismatch_detail,
             "summary": self.summary,
             "tasks": [t.to_dict() for t in self.tasks],
             "hazards": [h.to_dict() for h in self.hazards],
@@ -680,6 +685,27 @@ def _inspect_freertos(
     item_owner_res = _resolve_first_path(list_item_struct, ("pvOwner",))
     item_owner_off = item_owner_res[0] if item_owner_res else (3 * ptr_size)
 
+    # 静态栈符号索引（兼容 CubeMX 未开启 configRECORD_STACK_HIGH_ADDRESS 的 FreeRTOS 工程）
+    static_sym_by_addr: dict[int, int] = {
+        sym.address: sym.size
+        for sym in sym_map.values()
+        if sym.sym_type == "object" and sym.address > 0 and 64 <= sym.size <= MAX_STACK_READ_BYTES
+    }
+    heap_sym = sym_map.get("ucHeap")
+    block_link_struct = _find_struct_type(dwarf_index, ("A_BLOCK_LINK", "BlockLink_t"))
+    heap_hdr_size = (
+        block_link_struct.byte_size
+        if (block_link_struct and block_link_struct.byte_size > 0)
+        else (2 * ptr_size)
+    )
+    block_size_res = _resolve_first_path(block_link_struct, ("xBlockSize",))
+    block_size_off = block_size_res[0] if block_size_res else ptr_size
+    block_size_bytes = (
+        block_size_res[1].byte_size
+        if (block_size_res is not None and block_size_res[1].byte_size in (2, 4, 8))
+        else ptr_size
+    )
+
     tasks: list[RtosTaskInfo] = []
     hazards: list[RtosHazard] = []
     visited_tcbs: set[int] = set()
@@ -729,6 +755,29 @@ def _inspect_freertos(
         stack_size: int | None = None
         if stack_base and stack_end and stack_end > stack_base:
             stack_size = stack_end - stack_base
+        elif stack_base and stack_base in static_sym_by_addr:
+            stack_size = static_sym_by_addr[stack_base]
+            stack_end = stack_base + stack_size
+        elif (
+            stack_base
+            and heap_sym is not None
+            and heap_sym.size > 0
+            and heap_sym.address < stack_base < (heap_sym.address + heap_sym.size)
+            and stack_base - heap_hdr_size >= heap_sym.address
+        ):
+            try:
+                hdr_buf = probe.read_memory(stack_base - heap_hdr_size, heap_hdr_size)
+                raw_bsz = _decode_int_bytes(hdr_buf, block_size_off, block_size_bytes, endian, signed=False)
+                alloc_mask = 1 << (block_size_bytes * 8 - 1)
+                if raw_bsz is not None and (raw_bsz & alloc_mask):
+                    cand_sz = (raw_bsz & ~alloc_mask) - heap_hdr_size
+                    if 64 <= cand_sz <= MAX_STACK_READ_BYTES and (
+                        sp_val is None or stack_base <= sp_val <= stack_base + cand_sz
+                    ):
+                        stack_size = cand_sz
+                        stack_end = stack_base + cand_sz
+            except ProbeError:
+                pass
 
         free_min: int | None = None
         used_pct: float | None = None
@@ -742,6 +791,25 @@ def _inspect_freertos(
                 ptr_size=ptr_size,
                 hazards=hazards,
             )
+        elif (
+            check_stack
+            and stack_base is not None
+            and _is_valid_ptr(stack_base, ptr_size)
+            and sp_val is not None
+            and stack_base < sp_val
+            and (sp_val - stack_base) <= MAX_STACK_READ_BYTES
+        ):
+            try:
+                raw_part = probe.read_memory(stack_base, sp_val - stack_base)
+                fill = _WATERMARK_BYTES["freertos"]
+                free_min = 0
+                for b in raw_part:
+                    if b == fill:
+                        free_min += 1
+                    else:
+                        break
+            except ProbeError:
+                pass
 
         state: Literal["RUNNING", "READY", "BLOCKED", "SUSPENDED", "UNKNOWN"] = (
             "RUNNING" if (current_tcb and tcb_addr == current_tcb) else default_state
@@ -1455,6 +1523,74 @@ def _inspect_rtthread(
 
 
 # ==========================================================================
+# ELF 与目标 MCU Flash 向量表一致性预检
+# ==========================================================================
+
+
+def _read_elf_flash_vector(elf_path: Path) -> tuple[int, bytes] | None:
+    try:
+        raw = elf_path.read_bytes()
+    except OSError:
+        return None
+    # 仅校验 32 位小端 ARM ELF
+    if len(raw) < 52 or raw[:4] != b"\x7fELF" or raw[4] != 1 or raw[5] != 1:
+        return None
+    e_phoff = struct.unpack_from("<I", raw, 28)[0]
+    e_phentsize, e_phnum = struct.unpack_from("<HH", raw, 42)
+    if e_phoff == 0 or e_phentsize < 32 or e_phnum == 0:
+        return None
+
+    best: tuple[int, bytes] | None = None
+    for idx in range(e_phnum):
+        off = e_phoff + idx * e_phentsize
+        if off + 32 > len(raw):
+            break
+        p_type, p_offset, _p_vaddr, p_paddr, p_filesz, _p_memsz, _p_flags, _p_align = struct.unpack_from(
+            "<8I", raw, off
+        )
+        if p_type != 1 or p_filesz < 32 or p_offset + 32 > len(raw):
+            continue
+        if best is None or p_paddr < best[0]:
+            best = (p_paddr, raw[p_offset : p_offset + 32])
+    return best
+
+
+def _check_elf_flash_match(probe: DebugProbe, elf_path: Path) -> tuple[bool, str | None]:
+    try:
+        if probe.info().backend == "mock":
+            return True, None
+    except ProbeError:
+        pass
+
+    vec = _read_elf_flash_vector(elf_path)
+    if vec is None:
+        return True, None
+    base_addr, elf_vec = vec
+
+    try:
+        mcu_vec = probe.read_memory(base_addr, 32)
+    except ProbeError:
+        return True, None
+
+    if len(mcu_vec) < 32 or mcu_vec == b"\x00" * 32:
+        return True, None
+    if mcu_vec == b"\xff" * 32:
+        return (
+            False,
+            f"Target Flash at 0x{base_addr:08X} appears erased (0xFF). Flash {elf_path.name} first.",
+        )
+    if mcu_vec != elf_vec:
+        elf_reset = struct.unpack_from("<I", elf_vec, 4)[0]
+        mcu_reset = struct.unpack_from("<I", mcu_vec, 4)[0]
+        return (
+            False,
+            f"Target MCU firmware (Reset=0x{mcu_reset:08X}) does not match {elf_path.name} "
+            f"(Reset=0x{elf_reset:08X}). Flash the current ELF first so RTOS symbols match.",
+        )
+    return True, None
+
+
+# ==========================================================================
 # 统一对外入口
 # ==========================================================================
 
@@ -1505,6 +1641,26 @@ def inspect_rtos(
             raise ElfError(f"Not a valid ELF file: {p}")
         ptr_size = 4 if raw_hdr[4] == 1 else 8
         endian = "<" if raw_hdr[5] == 1 else ">"
+
+    matched, mismatch_msg = _check_elf_flash_match(probe, p)
+    if not matched:
+        return RtosReport(
+            rtos=rtos_norm,
+            elf_path=str(p),
+            tasks=[],
+            hazards=[
+                RtosHazard(
+                    severity="critical",
+                    code="ELF_MISMATCH",
+                    task_name="flash",
+                    message=mismatch_msg or "Target MCU firmware does not match current ELF.",
+                )
+            ],
+            pointer_size=ptr_size,
+            dwarf_resolved=dwarf_index is not None,
+            elf_mismatch=True,
+            elf_mismatch_detail=mismatch_msg,
+        )
 
     if rtos_norm == "freertos":
         return _inspect_freertos(

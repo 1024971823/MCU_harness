@@ -320,6 +320,7 @@ class AgentRuntime:
         self._subscribers: list[Callable[[HarnessEvent], None]] = []
         self._turn_lock = threading.Lock()
         self._cancel_event = threading.Event()
+        self._rtos_detect_cache: tuple[str, int, str | None] | None = None
         self.profile: ProjectProfile | None = self._refresh_profile()
 
         if session_id:
@@ -791,6 +792,25 @@ class AgentRuntime:
         rtos_snapshot: dict[str, Any] | None = None
         elf_path = prof.paths.elf_path if prof else None
 
+        rtos_kind: str | None = None
+        if elf_path:
+            try:
+                ep = Path(elf_path)
+                if ep.is_file():
+                    ep_key = str(ep.resolve())
+                    mtime_ns = ep.stat().st_mtime_ns
+                    if (
+                        self._rtos_detect_cache is not None
+                        and self._rtos_detect_cache[0] == ep_key
+                        and self._rtos_detect_cache[1] == mtime_ns
+                    ):
+                        rtos_kind = self._rtos_detect_cache[2]
+                    else:
+                        rtos_kind = detect_rtos(ep)
+                        self._rtos_detect_cache = (ep_key, mtime_ns, rtos_kind)
+            except Exception:
+                rtos_kind = None
+
         try:
             with self.probe_manager.session_if_connected() as probe:
                 if probe is not None and elf_path and Path(elf_path).is_file():
@@ -801,15 +821,30 @@ class AgentRuntime:
                                 watch_values[expr] = val.to_dict()
                             except Exception as exc:
                                 watch_values[expr] = {"error": str(exc)}
-                    try:
-                        rtos_kind = detect_rtos(elf_path)
-                        if rtos_kind is not None:
+                    if rtos_kind is not None:
+                        try:
                             rtos_snapshot = inspect_rtos(probe, elf_path, rtos=rtos_kind).to_dict()
-                    except Exception as exc:
-                        rtos_snapshot = {"error": str(exc)}
-                elif watch_exprs:
-                    for expr in watch_exprs:
-                        watch_values[expr] = {"error": "Probe disconnected or ELF unavailable"}
+                            rtos_snapshot["probe_connected"] = True
+                        except Exception as exc:
+                            rtos_snapshot = {
+                                "rtos": rtos_kind,
+                                "elf_path": str(elf_path),
+                                "probe_connected": True,
+                                "error": str(exc),
+                            }
+                else:
+                    if watch_exprs:
+                        for expr in watch_exprs:
+                            watch_values[expr] = {"error": "Probe disconnected or ELF unavailable"}
+                    if rtos_kind is not None and elf_path:
+                        rtos_snapshot = {
+                            "rtos": rtos_kind,
+                            "elf_path": str(elf_path),
+                            "probe_connected": False,
+                            "elf_mismatch": False,
+                            "tasks": [],
+                            "hazards": [],
+                        }
         except Exception as exc:
             telemetry["probe_snapshot_error"] = str(exc)
 

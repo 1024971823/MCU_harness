@@ -824,6 +824,162 @@ class RtosInspectorTests(unittest.TestCase):
         self.assertEqual(rc3, 1)
         self.assertIn("error:", err3.getvalue())
 
+    def test_freertos_without_end_of_stack_and_flash_mismatch(self) -> None:
+        import struct
+        import subprocess
+        import tempfile
+        from mcu_harness.probe.base import ProbeInfo
+        from mcu_harness.rtos.inspector import _build_symbol_map, _check_elf_flash_match
+
+        gcc = shutil.which("arm-none-eabi-gcc") or shutil.which("gcc")
+        if not gcc:
+            self.skipTest("Compiler unavailable")
+
+        # 1) 验证无 pxEndOfStack 的 CubeMX FreeRTOS：静态数组符号 + heap_4 A_BLOCK_LINK
+        c_src = r"""
+        #include <stddef.h>
+        #include <stdint.h>
+        typedef uintptr_t StackType_t;
+        typedef uintptr_t UBaseType_t;
+        typedef uint32_t TickType_t;
+        typedef struct xLIST_ITEM {
+            TickType_t xItemValue;
+            struct xLIST_ITEM * pxNext;
+            struct xLIST_ITEM * pxPrevious;
+            void * pvOwner;
+            void * pvContainer;
+        } ListItem_t;
+        typedef struct xMINI_LIST_ITEM {
+            TickType_t xItemValue;
+            struct xLIST_ITEM * pxNext;
+            struct xLIST_ITEM * pxPrevious;
+        } MiniListItem_t;
+        typedef struct xLIST {
+            UBaseType_t uxNumberOfItems;
+            ListItem_t * pxIndex;
+            MiniListItem_t xListEnd;
+        } List_t;
+        typedef struct A_BLOCK_LINK {
+            struct A_BLOCK_LINK * pxNextFreeBlock;
+            size_t xBlockSize;
+        } BlockLink_t;
+        typedef struct tskTaskControlBlock {
+            volatile StackType_t * pxTopOfStack;
+            ListItem_t xStateListItem;
+            ListItem_t xEventListItem;
+            UBaseType_t uxPriority;
+            StackType_t * pxStack;
+            char pcTaskName[16];
+        } tskTCB;
+
+        uint8_t uxIdleTaskStack[256] __attribute__((aligned(8))) = { [0 ... 255] = 0xA5 };
+        uint8_t ucHeap[2048] __attribute__((aligned(8))) = { [0 ... 2047] = 0xA5 };
+        tskTCB tcb_idle;
+        tskTCB tcb_dyn;
+        List_t pxReadyTasksLists[2];
+        List_t * volatile pxDelayedTaskList = 0;
+        tskTCB * volatile pxCurrentTCB = &tcb_dyn;
+        volatile UBaseType_t uxCurrentNumberOfTasks = 2;
+        volatile TickType_t xTickCount = 42;
+        volatile int32_t xSchedulerRunning = 1;
+
+        /* ucHeap + 0x20 处放置 8B BlockLink_t (size = 512 + 8 | 0x80000000)，后接 512B 栈 */
+        BlockLink_t * const _hdr_ptr = (BlockLink_t *)(ucHeap + 0x20);
+        tskTCB tcb_idle = {
+            .pxTopOfStack = (StackType_t *)(uxIdleTaskStack + 192),
+            .xStateListItem = { .xItemValue = 0, .pxNext = (ListItem_t *)&tcb_dyn.xStateListItem, .pxPrevious = (ListItem_t *)&pxReadyTasksLists[0].xListEnd, .pvOwner = &tcb_idle, .pvContainer = &pxReadyTasksLists[0] },
+            .uxPriority = 0,
+            .pxStack = (StackType_t *)uxIdleTaskStack,
+            .pcTaskName = "IDLE",
+        };
+        tskTCB tcb_dyn = {
+            .pxTopOfStack = (StackType_t *)(ucHeap + 0x20 + sizeof(BlockLink_t) + 384),
+            .xStateListItem = { .xItemValue = 0, .pxNext = (ListItem_t *)&pxReadyTasksLists[0].xListEnd, .pxPrevious = (ListItem_t *)&tcb_idle.xStateListItem, .pvOwner = &tcb_dyn, .pvContainer = &pxReadyTasksLists[0] },
+            .uxPriority = 1,
+            .pxStack = (StackType_t *)(ucHeap + 0x20 + sizeof(BlockLink_t)),
+            .pcTaskName = "CtrlTask",
+        };
+        List_t pxReadyTasksLists[2] = {
+            [0] = { .uxNumberOfItems = 2, .pxIndex = (ListItem_t *)&pxReadyTasksLists[0].xListEnd, .xListEnd = { 0xFFFFFFFFU, (ListItem_t *)&tcb_idle.xStateListItem, (ListItem_t *)&tcb_dyn.xStateListItem } },
+            [1] = { .uxNumberOfItems = 0, .pxIndex = (ListItem_t *)&pxReadyTasksLists[1].xListEnd, .xListEnd = { 0xFFFFFFFFU, (ListItem_t *)&pxReadyTasksLists[1].xListEnd, (ListItem_t *)&pxReadyTasksLists[1].xListEnd } },
+        };
+        int main(void) { return (int)(uintptr_t)_hdr_ptr; }
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            c_file = td / "cubemx_freertos.c"
+            elf_file = td / "cubemx_freertos.elf"
+            c_file.write_text(c_src, encoding="utf-8")
+
+            arm_gcc = shutil.which("arm-none-eabi-gcc")
+            if arm_gcc:
+                cmd = [arm_gcc, "-mcpu=cortex-m4", "-mthumb", "-g", "-O0", "-nostdlib", "-Wl,-Ttext=0x08000000", "-Wl,-Tdata=0x20000000", str(c_file), "-o", str(elf_file)]
+            else:
+                cmd = [gcc, "-g", "-O0", str(c_file), "-o", str(elf_file)]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.returncode != 0:
+                self.skipTest(f"Build skipped: {proc.stderr}")
+
+            sym_map = _build_symbol_map(elf_file)
+            probe = MockProbe(device="STM32H563VG")
+            probe.connect()
+            with probe:
+                from mcu_harness.dwarf import extract_elf_initialized_memory
+                for seg_addr, seg_data in extract_elf_initialized_memory(elf_file).items():
+                    probe.write_memory(seg_addr, seg_data)
+                # 写入 ucHeap + 0x20 处 BlockLink_t 头 (xBlockSize = 520 | 0x80000000 / 64位对应最高位)
+                ptr_sz = 4 if arm_gcc else 8
+                hdr_sz = 2 * ptr_sz
+                uc_heap_addr = sym_map["ucHeap"].address
+                alloc_mask = 1 << (ptr_sz * 8 - 1)
+                hdr_bytes = b"\x00" * ptr_sz + int(alloc_mask | (512 + hdr_sz)).to_bytes(ptr_sz, "little")
+                probe.write_memory(uc_heap_addr + 0x20, hdr_bytes)
+
+                rep = inspect_rtos(probe, elf_file, rtos="freertos")
+
+            by_name = {t.name: t for t in rep.tasks}
+            self.assertIn("IDLE", by_name)
+            self.assertIn("CtrlTask", by_name)
+            self.assertEqual(by_name["IDLE"].stack_size_bytes, 256)
+            self.assertEqual(by_name["IDLE"].stack_free_min_bytes, 256)
+            self.assertEqual(by_name["CtrlTask"].stack_size_bytes, 512)
+            self.assertEqual(by_name["CtrlTask"].stack_free_min_bytes, 512)
+
+            # 2) 验证 _check_elf_flash_match 对非 mock 探针检测 ELF 与 MCU Flash 不匹配
+            fake_elf = td / "fake_vec.elf"
+            vec = struct.pack("<8I", 0x200A0000, 0x08012445, *([0x0800073D] * 6))
+            ehdr = bytearray(52)
+            ehdr[0:4] = b"\x7fELF"
+            ehdr[4] = 1  # ELFCLASS32
+            ehdr[5] = 1  # ELFDATA2LSB
+            struct.pack_into("<I", ehdr, 28, 52)
+            struct.pack_into("<HH", ehdr, 42, 32, 1)
+            phdr = struct.pack("<8I", 1, 52 + 32, 0x08000000, 0x08000000, 32, 32, 5, 4)
+            fake_elf.write_bytes(bytes(ehdr) + phdr + vec)
+
+            class _FakeJlink(MockProbe):
+                def info(self) -> ProbeInfo:
+                    return ProbeInfo(
+                        backend="jlink",
+                        device="STM32H563VG",
+                        interface="SWD",
+                        connected=True,
+                        halted=False,
+                    )
+
+            jp = _FakeJlink()
+            jp.connect()
+            jp.write_memory(0x08000000, struct.pack("<8I", 0x200A0000, 0x0800C429, *([0x08001C75] * 6)))
+            ok_match, msg_match = _check_elf_flash_match(jp, fake_elf)
+            self.assertFalse(ok_match)
+            self.assertIn("0x0800C429", msg_match or "")
+            self.assertIn("0x08012445", msg_match or "")
+
+            jp.write_memory(0x08000000, vec)
+            ok_match2, msg_match2 = _check_elf_flash_match(jp, fake_elf)
+            self.assertTrue(ok_match2)
+            self.assertIsNone(msg_match2)
+
 
 if __name__ == "__main__":
     unittest.main()
