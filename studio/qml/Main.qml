@@ -317,11 +317,15 @@ ApplicationWindow {
                     activePage: win.activePage
                     threadsVisible: win.threadsVisible
                     pluginPanelVisible: win.pluginPanelVisible && !win.pluginMaximized
+                    chatViewMode: chatPg.viewMode
+                    taskCount: chatPg.taskCount
+                    hazardCount: chatPg.hazardCount
                     onOpenProjectRequested: projectFolderDlg.open()
                     onToggleThreadsRequested: win.threadsVisible = !win.threadsVisible
                     onTogglePluginPanelRequested: win.togglePluginPanel()
                     onOpenCommandPaletteRequested: cmdPalette.openPalette()
                     onOpenAiConnectRequested: function(tab) { aiConnectDlg.openWithTab(tab, "") }
+                    onChatViewModeSelected: function(mode) { chatPg.viewMode = mode }
                 }
 
                 RowLayout {
@@ -527,6 +531,24 @@ ApplicationWindow {
             else if (actionId === "probeDisconnect") Workbench.probeDisconnect()
             else if (actionId === "probeHalt") Workbench.probeHalt()
             else if (actionId === "probeResume") Workbench.probeResume()
+            else if (actionId === "probeFlash") {
+                var fw = (Workbench.target && Workbench.target.elfPath) ? Workbench.target.elfPath : ""
+                if (fw.length === 0) {
+                    win.openPlugin("probe")
+                    win.showToast(qsTr("Select a firmware image in Probe & Target to flash"), "info")
+                } else {
+                    Workbench.probeFlash(
+                        fw,
+                        "",
+                        true,
+                        true,
+                        true,
+                        Settings.probeBackend || "jlink",
+                        (Workbench.target && Workbench.target.device) ? Workbench.target.device : ""
+                    )
+                    win.showToast(qsTr("Flashing %1…").arg(Utils.basename(fw)), "info")
+                }
+            }
         }
     }
 

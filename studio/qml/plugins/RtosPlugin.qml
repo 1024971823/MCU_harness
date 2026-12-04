@@ -295,11 +295,38 @@ Item {
                     visible: taskRep.count === 0
                     Layout.fillWidth: true
                     Layout.preferredHeight: 240
-                    iconName: Icons.layers
-                    title: root.rtosObj.error ? qsTr("RTOS Inspection Unavailable") : qsTr("No RTOS Tasks Loaded")
-                    description: root.rtosObj.error
-                        ? root.rtosObj.error
-                        : qsTr("Connect to a target running FreeRTOS / ThreadX / Zephyr with ELF symbols to inspect live tasks and stack high-water marks.")
+                    iconName: root.rtosObj.elfMismatch ? Icons.triangleAlert : Icons.layers
+                    title: root.rtosObj.elfMismatch
+                        ? qsTr("MCU Firmware Mismatch")
+                        : (root.rtosObj.error
+                            ? qsTr("RTOS Inspection Unavailable")
+                            : (root.hasRtos && root.rtosObj.probeConnected === false
+                                ? qsTr("Detected %1 in ELF").arg(root.rtosObj.rtos)
+                                : qsTr("No RTOS Tasks Loaded")))
+                    description: root.rtosObj.elfMismatch
+                        ? (root.rtosObj.elfMismatchDetail || qsTr("Flash the current ELF image onto the target MCU so symbols and RAM addresses match."))
+                        : (root.rtosObj.error
+                            ? root.rtosObj.error
+                            : (root.hasRtos && root.rtosObj.probeConnected === false
+                                ? qsTr("Connect the debug probe to read live task states and stack watermarks.")
+                                : qsTr("Connect to a target running FreeRTOS / ThreadX / Zephyr with ELF symbols to inspect live tasks and stack high-water marks.")))
+                    actionText: root.rtosObj.elfMismatch
+                        ? (Workbench.flashing ? qsTr("Flashing…") : qsTr("Flash Current ELF"))
+                        : ""
+                    actionIcon: Icons.download
+                    onActionTriggered: {
+                        if (root.rtosObj.elfMismatch) {
+                            Workbench.probeFlash(
+                                Workbench.target.elfPath || "",
+                                "",
+                                true,
+                                true,
+                                true,
+                                Settings.probeBackend || "jlink",
+                                Workbench.target.device || ""
+                            )
+                        }
+                    }
                 }
 
                 // Responsive Task Cards Grid (1-col compact, 2-col wide)

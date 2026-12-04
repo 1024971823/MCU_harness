@@ -21,7 +21,7 @@ Item {
     readonly property var rttObj: Workbench.rtt || ({})
     readonly property var uartObj: Workbench.uart || ({})
 
-    // Hidden model proxies for safe reading under ComponentBehavior: Bound
+    // Hidden model proxies for reactive binding under ComponentBehavior: Bound
     Item {
         visible: false
         Repeater {
@@ -130,7 +130,6 @@ Item {
         function onModelReset() { root._rev++ }
     }
 
-    // Aggregated RTOS stacks & tasks summary
     readonly property var rtosAgg: {
         var rev = root._rev
         void(rev)
@@ -188,7 +187,6 @@ Item {
             })
         }
 
-        // Priority sorted copy for ladder view
         var byPrio = tasks.slice().sort(function(a, b) { return b.priority - a.priority })
         var aggPct = totalSize > 0 ? (totalUsed / totalSize) * 100.0 : 0.0
 
@@ -210,14 +208,13 @@ Item {
         })
     }
 
-    // Unified chronological information flow stream
     readonly property var flowFeed: {
         var rev = root._rev
         var filt = root.flowSourceFilter
         void(rev)
         var events = []
 
-        function collectLog(proxy, src, clr) {
+        function collectLog(proxy, src, label, clr) {
             if (filt !== "all" && filt !== src) return
             var n = proxy.count
             var start = Math.max(0, n - 40)
@@ -225,7 +222,7 @@ Item {
                 var it = proxy.itemAt(i)
                 if (!it) continue
                 events.push({
-                    source: src.toUpperCase(),
+                    source: label,
                     sourceKey: src,
                     color: clr,
                     timestamp: Number(it["timestamp"] || 0),
@@ -237,9 +234,9 @@ Item {
             }
         }
 
-        collectLog(rttProxy, "rtt", Theme.hueEmerald)
-        collectLog(uartProxy, "uart", Theme.hueSky)
-        collectLog(engineProxy, "engine", Theme.hueIndigo)
+        collectLog(rttProxy, "rtt", "RTT", Theme.hueEmerald)
+        collectLog(uartProxy, "uart", "UART", Theme.hueSky)
+        collectLog(engineProxy, "engine", "RPC", Theme.hueIndigo)
 
         if (filt === "all" || filt === "audit") {
             for (var a = 0; a < auditProxy.count; ++a) {
@@ -247,7 +244,7 @@ Item {
                 if (!au) continue
                 var ok = !!au["allowed"]
                 events.push({
-                    source: "AUDIT",
+                    source: qsTr("Audit"),
                     sourceKey: "audit",
                     color: ok ? Theme.hueAmber : Theme.hueRose,
                     timestamp: Number(au["timestamp"] || 0),
@@ -289,15 +286,15 @@ Item {
 
         Item {
             width: scroll.availableWidth
-            implicitHeight: mainCol.implicitHeight + Theme.s6 * 2
+            implicitHeight: mainCol.implicitHeight + Theme.s8 * 2
 
             ColumnLayout {
                 id: mainCol
                 anchors.top: parent.top
-                anchors.topMargin: Theme.s5
+                anchors.topMargin: Theme.s6
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(parent.width - Theme.s6 * 2, 1020)
-                spacing: Theme.s4
+                width: Math.min(parent.width - Theme.s6 * 2, 920)
+                spacing: Theme.s6
 
                 // =============================================================
                 // SUB-VIEW 1: STACKS VISUALIZATION ("stacks")
@@ -305,269 +302,242 @@ Item {
                 ColumnLayout {
                     visible: root.section === "stacks"
                     Layout.fillWidth: true
-                    spacing: Theme.s4
+                    spacing: Theme.s5
 
-                    // Header Card + Quick AI Diagnosis Trigger
-                    Rectangle {
+                    // Clean section header
+                    RowLayout {
                         Layout.fillWidth: true
-                        implicitHeight: stackHdrRow.implicitHeight + Theme.s4 * 2
-                        radius: Theme.radiusXl
-                        color: Theme.bgSurface
-                        border.color: Theme.border
-                        border.width: 1
+                        spacing: Theme.s3
 
-                        RowLayout {
-                            id: stackHdrRow
-                            anchors.fill: parent
-                            anchors.margins: Theme.s4
-                            spacing: Theme.s3
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
 
-                            IconChip { icon: Icons.gauge; hue: Theme.accent; size: 38; iconSize: 18 }
-
-                            ColumnLayout {
+                            Text {
                                 Layout.fillWidth: true
-                                spacing: 2
-
-                                Text {
-                                    text: "TELEMETRY // STACK & MEMORY MAP"
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: 10
-                                    font.weight: Theme.weightBold
-                                    color: Theme.accent
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Task Stack High-Watermark & Headroom Visualization")
-                                    font.family: Theme.fontSans
-                                    font.pixelSize: Theme.textLg
-                                    font.weight: Theme.weightSemiBold
-                                    color: Theme.textPrimary
-                                    elide: Text.ElideRight
-                                }
+                                text: qsTr("Task Stack Watermarks")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXl
+                                font.weight: Theme.weightSemiBold
+                                color: Theme.textPrimary
+                                elide: Text.ElideRight
                             }
-
-                            AppButton {
-                                buttonSize: "sm"
-                                variant: "secondary"
-                                iconName: Icons.cpu
-                                text: qsTr("Open RTOS Panel")
-                                onClicked: root.openPluginRequested("rtos")
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("Allocated bytes, peak high-watermark consumption, and safety headroom")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textSm
+                                color: Theme.textSecondary
+                                elide: Text.ElideRight
                             }
+                        }
 
-                            GradientButton {
-                                buttonSize: "sm"
-                                iconName: Icons.sparkles
-                                text: qsTr("Analyze Stack Risk")
-                                onClicked: root.askAgentRequested(qsTr("Inspect RTOS task stack watermarks and identify overflow risks"))
-                            }
+                        AppButton {
+                            buttonSize: "sm"
+                            variant: "secondary"
+                            iconName: Icons.refresh
+                            text: qsTr("Refresh")
+                            onClicked: Workbench.refreshSnapshot()
+                        }
+
+                        GradientButton {
+                            buttonSize: "sm"
+                            iconName: Icons.sparkles
+                            text: qsTr("Analyze Stack Risk")
+                            onClicked: root.askAgentRequested(qsTr("Inspect RTOS task stack watermarks and identify overflow risks"))
                         }
                     }
 
                     EmptyState {
                         visible: root.rtosAgg.tasks.length === 0
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 280
-                        iconName: Icons.gauge
-                        title: qsTr("No Active RTOS Stack Telemetry")
-                        description: qsTr("Connect the debug probe to a target with ELF symbols and FreeRTOS/ThreadX/Zephyr tasks to visualize live stack usage.")
-                        actionText: qsTr("Open Probe & Target")
-                        actionIcon: Icons.plugZap
-                        onActionTriggered: root.openPluginRequested("probe")
+                        Layout.preferredHeight: 260
+                        iconName: root.rtosObj.elfMismatch ? Icons.triangleAlert : Icons.gauge
+                        title: root.rtosObj.elfMismatch
+                            ? qsTr("MCU Firmware Mismatch")
+                            : (root.rtosObj.rtos && root.rtosObj.probeConnected === false
+                                ? qsTr("Detected %1 in ELF — Connect Probe").arg(root.rtosObj.rtos)
+                                : qsTr("No Active RTOS Stack Telemetry"))
+                        description: root.rtosObj.elfMismatch
+                            ? (root.rtosObj.elfMismatchDetail || qsTr("Flash the current ELF image onto the target MCU so RTOS symbols match."))
+                            : qsTr("Connect the debug probe to a target with ELF symbols and FreeRTOS/ThreadX/Zephyr tasks to visualize live stack usage.")
+                        actionText: root.rtosObj.elfMismatch
+                            ? (Workbench.flashing ? qsTr("Flashing…") : qsTr("Flash Current ELF"))
+                            : qsTr("Open Probe & Target")
+                        actionIcon: root.rtosObj.elfMismatch ? Icons.download : Icons.plugZap
+                        onActionTriggered: {
+                            if (root.rtosObj.elfMismatch) {
+                                Workbench.probeFlash(
+                                    Workbench.target.elfPath || "",
+                                    "",
+                                    true,
+                                    true,
+                                    true,
+                                    Settings.probeBackend || "jlink",
+                                    Workbench.target.device || ""
+                                )
+                            } else {
+                                root.openPluginRequested("probe")
+                            }
+                        }
                     }
 
-                    // Dual Gauges + Byte Budget KPIs
-                    Rectangle {
+                    // Gauges + clean typographic KPI row (no nested card cages)
+                    RowLayout {
                         visible: root.rtosAgg.tasks.length > 0
                         Layout.fillWidth: true
-                        implicitHeight: stackTopRow.implicitHeight + Theme.s4 * 2
-                        radius: Theme.radiusXl
-                        color: Theme.bgSurface
-                        border.color: Theme.borderSubtle
-                        border.width: 1
+                        spacing: Theme.s6
+
+                        OrbitalGauge {
+                            size: 108
+                            value: root.rtosAgg.peakPct
+                            accentColor: root.rtosAgg.peakPct >= 85
+                                ? Theme.hueRose
+                                : (root.rtosAgg.peakPct >= 70 ? Theme.hueAmber : Theme.hueEmerald)
+                            valueText: root.rtosAgg.peakPct.toFixed(1) + "%"
+                            subText: qsTr("Peak")
+                            label: root.rtosAgg.peakName.length > 0 ? root.rtosAgg.peakName : qsTr("Peak task")
+                        }
+
+                        OrbitalGauge {
+                            size: 108
+                            value: root.rtosAgg.aggPct
+                            accentColor: Theme.hueCyan
+                            valueText: root.rtosAgg.aggPct.toFixed(1) + "%"
+                            subText: qsTr("Pool")
+                            label: qsTr("Total stack pool")
+                        }
+
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: Theme.s5
+                            rowSpacing: Theme.s4
+
+                            Repeater {
+                                model: [
+                                    { title: qsTr("Allocated stack pool"), val: Math.round(root.rtosAgg.totalSize) + " B", sub: qsTr("Across %1 tasks").arg(root.rtosAgg.tasks.length), hue: Theme.textPrimary },
+                                    { title: qsTr("Peak consumed"), val: Math.round(root.rtosAgg.totalUsed) + " B", sub: qsTr("High-watermark sum"), hue: Theme.accent },
+                                    { title: qsTr("Min task headroom"), val: Math.round(root.rtosAgg.minFree) + " B", sub: root.rtosAgg.peakName, hue: root.rtosAgg.peakPct >= 85 ? Theme.hueRose : Theme.hueEmerald },
+                                    { title: qsTr("Free reserve"), val: Math.round(root.rtosAgg.totalFree) + " B", sub: qsTr("Remaining headroom"), hue: Theme.hueCyan }
+                                ]
+
+                                delegate: ColumnLayout {
+                                    id: kpiCell
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    spacing: 2
+
+                                    Text {
+                                        text: kpiCell.modelData.title
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        color: Theme.textMuted
+                                        elide: Text.ElideRight
+                                    }
+                                    Text {
+                                        text: kpiCell.modelData.val
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: Theme.textLg
+                                        font.weight: Theme.weightSemiBold
+                                        color: kpiCell.modelData.hue
+                                    }
+                                    Text {
+                                        text: kpiCell.modelData.sub
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        color: Theme.textSecondary
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Divider { visible: root.rtosAgg.tasks.length > 0; Layout.fillWidth: true }
+
+                    // Proportional Stack Memory Map + Per-task Bars
+                    ColumnLayout {
+                        visible: root.rtosAgg.tasks.length > 0
+                        Layout.fillWidth: true
+                        spacing: Theme.s4
 
                         RowLayout {
-                            id: stackTopRow
-                            anchors.fill: parent
-                            anchors.margins: Theme.s4
-                            spacing: Theme.s5
-
-                            OrbitalGauge {
-                                size: 112
-                                value: root.rtosAgg.peakPct
-                                accentColor: root.rtosAgg.peakPct >= 85
-                                    ? Theme.hueRose
-                                    : (root.rtosAgg.peakPct >= 70 ? Theme.hueAmber : Theme.hueEmerald)
-                                valueText: root.rtosAgg.peakPct.toFixed(1) + "%"
-                                subText: "PEAK"
-                                label: root.rtosAgg.peakName.length > 0 ? root.rtosAgg.peakName : qsTr("Peak Task")
-                            }
-
-                            OrbitalGauge {
-                                size: 112
-                                value: root.rtosAgg.aggPct
-                                accentColor: Theme.hueCyan
-                                valueText: root.rtosAgg.aggPct.toFixed(1) + "%"
-                                subText: "POOL"
-                                label: qsTr("Total Stack Pool")
-                            }
-
-                            GridLayout {
+                            Layout.fillWidth: true
+                            Text {
                                 Layout.fillWidth: true
-                                columns: 2
-                                columnSpacing: Theme.s3
-                                rowSpacing: Theme.s3
+                                text: qsTr("Proportional Stack Memory Map")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textMd
+                                font.weight: Theme.weightMedium
+                                color: Theme.textPrimary
+                            }
+                            Text {
+                                text: qsTr("Solid = Peak used · Tinted = Free headroom")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXs
+                                color: Theme.textMuted
+                            }
+                        }
 
-                                Repeater {
-                                    model: [
-                                        { title: qsTr("ALLOCATED STACK POOL"), val: Math.round(root.rtosAgg.totalSize) + " B", sub: qsTr("Across %1 tasks").arg(root.rtosAgg.tasks.length), hue: Theme.hueIndigo },
-                                        { title: qsTr("PEAK CONSUMED"), val: Math.round(root.rtosAgg.totalUsed) + " B", sub: qsTr("High-watermark sum"), hue: Theme.accent },
-                                        { title: qsTr("MIN TASK HEADROOM"), val: Math.round(root.rtosAgg.minFree) + " B", sub: root.rtosAgg.peakName, hue: root.rtosAgg.peakPct >= 85 ? Theme.hueRose : Theme.hueEmerald },
-                                        { title: qsTr("TOTAL FREE RESERVE"), val: Math.round(root.rtosAgg.totalFree) + " B", sub: qsTr("Remaining RAM headroom"), hue: Theme.hueCyan }
-                                    ]
+                        Canvas {
+                            id: stackMapCanvas
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 60
+                            Component.onCompleted: requestPaint()
+                            onWidthChanged: requestPaint()
 
-                                    delegate: Rectangle {
-                                        id: kpiCard
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        implicitHeight: kpiCol.implicitHeight + Theme.s3 * 2
-                                        radius: Theme.radiusLg
-                                        color: Theme.bgElevated
-                                        border.color: Theme.borderSubtle
-                                        border.width: 1
+                            onPaint: {
+                                if (width <= 0 || height <= 0) return
+                                var ctx = getContext("2d")
+                                ctx.clearRect(0, 0, width, height)
+                                var tasks = root.rtosAgg.tasks
+                                var tot = root.rtosAgg.totalSize
+                                if (!tasks || tasks.length === 0 || tot <= 0) return
 
-                                        ColumnLayout {
-                                            id: kpiCol
-                                            anchors.fill: parent
-                                            anchors.margins: Theme.s3
-                                            spacing: 3
+                                var gap = 6
+                                var availW = width - gap * Math.max(0, tasks.length - 1)
+                                var curX = 0
+                                var barH = 34
 
-                                            Text {
-                                                text: kpiCard.modelData.title
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: 10
-                                                font.weight: Theme.weightBold
-                                                color: Theme.textMuted
-                                                elide: Text.ElideRight
-                                            }
-                                            Text {
-                                                text: kpiCard.modelData.val
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: Theme.textLg
-                                                font.weight: Theme.weightBold
-                                                color: kpiCard.modelData.hue
-                                            }
-                                            Text {
-                                                text: kpiCard.modelData.sub
-                                                font.family: Theme.fontSans
-                                                font.pixelSize: Theme.textXs
-                                                color: Theme.textSecondary
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-                                    }
+                                for (var i = 0; i < tasks.length; ++i) {
+                                    var t = tasks[i]
+                                    var w = Math.max(24, (t.stackSizeBytes / tot) * availW)
+                                    var clr = t.stackUsedPeakPct >= 85
+                                        ? Theme.hueRose
+                                        : (t.stackUsedPeakPct >= 70 ? Theme.hueAmber : Theme.hueEmerald)
+
+                                    ctx.fillStyle = Theme.alpha(clr, Theme.isDark ? 0.14 : 0.10).toString()
+                                    ctx.strokeStyle = Theme.alpha(clr, 0.55).toString()
+                                    ctx.lineWidth = 1
+                                    ctx.fillRect(curX, 0, w, barH)
+                                    ctx.strokeRect(curX + 0.5, 0.5, w - 1, barH - 1)
+
+                                    var usedW = Math.max(2, (w - 2) * (Math.min(100, t.stackUsedPeakPct) / 100.0))
+                                    ctx.fillStyle = clr.toString()
+                                    ctx.fillRect(curX + 1, 1, usedW, barH - 2)
+
+                                    ctx.fillStyle = Theme.textSecondary.toString()
+                                    ctx.font = "500 10px monospace"
+                                    var lbl = t.name.length > 10 && w < 90 ? t.name.slice(0, 8) + "…" : t.name
+                                    ctx.fillText(lbl, curX + 2, barH + 15)
+
+                                    curX += w + gap
                                 }
                             }
                         }
-                    }
 
-                    // Proportional Stack Memory Block Map (Canvas)
-                    Rectangle {
-                        visible: root.rtosAgg.tasks.length > 0
-                        Layout.fillWidth: true
-                        implicitHeight: memMapCol.implicitHeight + Theme.s4 * 2
-                        radius: Theme.radiusXl
-                        color: Theme.bgSurface
-                        border.color: Theme.borderSubtle
-                        border.width: 1
-
-                        ColumnLayout {
-                            id: memMapCol
-                            anchors.fill: parent
-                            anchors.margins: Theme.s4
-                            spacing: Theme.s3
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: qsTr("STACK MEMORY ALLOCATION MAP (PROPORTIONAL TO BYTES)")
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: Theme.textXs
-                                    font.weight: Theme.weightBold
-                                    color: Theme.textSecondary
-                                }
-                                Text {
-                                    text: qsTr("Dark fill = Peak Used · Light = Free Headroom")
-                                    font.family: Theme.fontSans
-                                    font.pixelSize: Theme.textXs
-                                    color: Theme.textMuted
-                                }
-                            }
-
-                            Canvas {
-                                id: stackMapCanvas
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 62
-                                Component.onCompleted: requestPaint()
-                                onWidthChanged: requestPaint()
-
-                                onPaint: {
-                                    if (width <= 0 || height <= 0) return
-                                    var ctx = getContext("2d")
-                                    ctx.clearRect(0, 0, width, height)
-                                    var tasks = root.rtosAgg.tasks
-                                    var tot = root.rtosAgg.totalSize
-                                    if (!tasks || tasks.length === 0 || tot <= 0) return
-
-                                    var gap = 4
-                                    var availW = width - gap * Math.max(0, tasks.length - 1)
-                                    var curX = 0
-                                    var barH = 38
-
-                                    for (var i = 0; i < tasks.length; ++i) {
-                                        var t = tasks[i]
-                                        var w = Math.max(24, (t.stackSizeBytes / tot) * availW)
-                                        var clr = t.stackUsedPeakPct >= 85
-                                            ? Theme.hueRose
-                                            : (t.stackUsedPeakPct >= 70 ? Theme.hueAmber : Theme.hueEmerald)
-
-                                        // Allocated track background
-                                        ctx.fillStyle = Theme.alpha(clr, Theme.isDark ? 0.14 : 0.12).toString()
-                                        ctx.strokeStyle = Theme.alpha(clr, 0.65).toString()
-                                        ctx.lineWidth = 1
-                                        ctx.fillRect(curX, 0, w, barH)
-                                        ctx.strokeRect(curX + 0.5, 0.5, w - 1, barH - 1)
-
-                                        // Used peak watermark fill
-                                        var usedW = Math.max(2, (w - 2) * (Math.min(100, t.stackUsedPeakPct) / 100.0))
-                                        ctx.fillStyle = clr.toString()
-                                        ctx.fillRect(curX + 1, 1, usedW, barH - 2)
-
-                                        // Label below
-                                        ctx.fillStyle = Theme.textSecondary.toString()
-                                        ctx.font = "600 10px monospace"
-                                        var lbl = t.name.length > 10 && w < 90 ? t.name.slice(0, 8) + "…" : t.name
-                                        ctx.fillText(lbl, curX + 2, barH + 16)
-
-                                        curX += w + gap
-                                    }
-                                }
-                            }
-
-                            Divider { Layout.fillWidth: true }
-
-                            TelemetryBarChart {
-                                Layout.fillWidth: true
-                                title: qsTr("PER-TASK STACK UTILIZATION VS SAFETY THRESHOLDS")
-                                items: root.rtosAgg.barItems
-                                warnThreshold: 70
-                                dangerThreshold: 85
-                            }
+                        TelemetryBarChart {
+                            Layout.fillWidth: true
+                            title: qsTr("Per-Task Stack Utilization")
+                            items: root.rtosAgg.barItems
+                            warnThreshold: 70
+                            dangerThreshold: 85
                         }
                     }
 
-                    // Hazard Banners
+                    // Stack Hazard Banners (only if present)
                     Repeater {
                         model: Workbench.rtosHazardsModel
 
@@ -582,9 +552,9 @@ Item {
 
                             Layout.fillWidth: true
                             implicitHeight: stkHazCol.implicitHeight + Theme.s3 * 2
-                            radius: Theme.radiusLg
-                            color: Theme.alpha(hClr, Theme.isDark ? 0.12 : 0.08)
-                            border.color: Theme.alpha(hClr, 0.55)
+                            radius: Theme.radiusMd
+                            color: Theme.alpha(hClr, Theme.isDark ? 0.10 : 0.06)
+                            border.color: Theme.alpha(hClr, 0.40)
                             border.width: 1
 
                             RowLayout {
@@ -593,7 +563,7 @@ Item {
                                 anchors.margins: Theme.s3
                                 spacing: Theme.s3
 
-                                Icon { name: Icons.triangleAlert; size: 16; color: stkHazCard.hClr }
+                                Icon { name: Icons.triangleAlert; size: 15; color: stkHazCard.hClr }
                                 Badge { text: stkHazCard.code; variant: stkHazCard.isCritical ? "danger" : "warning"; compact: true }
                                 Text {
                                     Layout.fillWidth: true
@@ -614,251 +584,270 @@ Item {
                 ColumnLayout {
                     visible: root.section === "tasks"
                     Layout.fillWidth: true
-                    spacing: Theme.s4
+                    spacing: Theme.s5
 
-                    // Kernel Overview Strip
-                    Rectangle {
+                    RowLayout {
                         Layout.fillWidth: true
-                        implicitHeight: kCol.implicitHeight + Theme.s4 * 2
-                        radius: Theme.radiusXl
-                        color: Theme.bgSurface
-                        border.color: Theme.border
-                        border.width: 1
+                        spacing: Theme.s3
 
                         ColumnLayout {
-                            id: kCol
-                            anchors.fill: parent
-                            anchors.margins: Theme.s4
-                            spacing: Theme.s3
+                            Layout.fillWidth: true
+                            spacing: 2
 
-                            RowLayout {
+                            Text {
                                 Layout.fillWidth: true
-                                spacing: Theme.s3
-
-                                IconChip { icon: Icons.layers; hue: Theme.hueEmerald; size: 38; iconSize: 18 }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 2
-
-                                    Text {
-                                        text: "TELEMETRY // RTOS KERNEL & SCHEDULER"
-                                        font.family: Theme.fontMono
-                                        font.pixelSize: 10
-                                        font.weight: Theme.weightBold
-                                        color: Theme.accent
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: qsTr("Task States, Priority Distribution & Execution Details")
-                                        font.family: Theme.fontSans
-                                        font.pixelSize: Theme.textLg
-                                        font.weight: Theme.weightSemiBold
-                                        color: Theme.textPrimary
-                                        elide: Text.ElideRight
-                                    }
-                                }
-
-                                Pill {
-                                    dot: true
-                                    dotPulsing: root.rtosObj.schedulerRunning === true
-                                    hue: root.rtosObj.schedulerRunning === true ? Theme.hueEmerald : Theme.hueSlate
-                                    text: root.rtosObj.schedulerRunning === true
-                                        ? qsTr("Scheduler Running")
-                                        : qsTr("Scheduler Idle")
-                                }
+                                text: qsTr("RTOS Tasks & Scheduler")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXl
+                                font.weight: Theme.weightSemiBold
+                                color: Theme.textPrimary
+                                elide: Text.ElideRight
                             }
-
-                            Flow {
+                            Text {
                                 Layout.fillWidth: true
-                                spacing: Theme.s2
+                                text: qsTr("%1 · Tick %2 · Current: %3")
+                                    .arg(root.rtosObj.rtos || "RTOS")
+                                    .arg(root.rtosObj.tickCount !== undefined && root.rtosObj.tickCount !== null ? root.rtosObj.tickCount : "—")
+                                    .arg(root.rtosObj.currentTask || "—")
+                                font.family: Theme.fontMono
+                                font.pixelSize: Theme.textXs
+                                color: Theme.textSecondary
+                                elide: Text.ElideRight
+                            }
+                        }
 
-                                Pill { icon: Icons.layers; hue: Theme.hueEmerald; text: qsTr("Kernel: %1").arg(root.rtosObj.rtos || "—") }
-                                Pill { icon: Icons.timer; hue: Theme.hueCyan; text: qsTr("Tick: %1").arg(root.rtosObj.tickCount !== undefined && root.rtosObj.tickCount !== null ? root.rtosObj.tickCount : "—") }
-                                Pill { icon: Icons.circleDot; hue: Theme.accent; text: qsTr("Current Task: %1").arg(root.rtosObj.currentTask || "—") }
-                                Pill { icon: Icons.listChecks; hue: Theme.hueSlate; text: qsTr("Tasks: %1").arg(root.rtosAgg.tasks.length) }
+                        RowLayout {
+                            spacing: 6
+                            StatusDot {
+                                size: 6
+                                color: root.rtosObj.schedulerRunning === true ? Theme.hueEmerald : Theme.textMuted
+                                pulsing: root.rtosObj.schedulerRunning === true
+                            }
+                            Text {
+                                text: root.rtosObj.schedulerRunning === true ? qsTr("Scheduler Running") : qsTr("Scheduler Idle")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textSm
+                                color: Theme.textSecondary
+                            }
+                        }
+
+                        AppButton {
+                            buttonSize: "sm"
+                            variant: "secondary"
+                            iconName: Icons.cpu
+                            text: qsTr("Open RTOS Panel")
+                            onClicked: root.openPluginRequested("rtos")
+                        }
+                    }
+
+                    EmptyState {
+                        visible: root.rtosAgg.tasks.length === 0
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 260
+                        iconName: root.rtosObj.elfMismatch ? Icons.triangleAlert : Icons.layers
+                        title: root.rtosObj.elfMismatch
+                            ? qsTr("MCU Firmware Mismatch")
+                            : (root.rtosObj.rtos && root.rtosObj.probeConnected === false
+                                ? qsTr("Detected %1 in ELF — Connect Probe").arg(root.rtosObj.rtos)
+                                : qsTr("No RTOS Tasks Discovered"))
+                        description: root.rtosObj.elfMismatch
+                            ? (root.rtosObj.elfMismatchDetail || qsTr("Flash the current ELF image onto the target MCU so RTOS symbols match."))
+                            : qsTr("Start an RTOS firmware session to inspect task state transitions, priorities, and TCB pointers.")
+                        actionText: root.rtosObj.elfMismatch
+                            ? (Workbench.flashing ? qsTr("Flashing…") : qsTr("Flash Current ELF"))
+                            : qsTr("Open RTOS Panel")
+                        actionIcon: root.rtosObj.elfMismatch ? Icons.download : Icons.layers
+                        onActionTriggered: {
+                            if (root.rtosObj.elfMismatch) {
+                                Workbench.probeFlash(
+                                    Workbench.target.elfPath || "",
+                                    "",
+                                    true,
+                                    true,
+                                    true,
+                                    Settings.probeBackend || "jlink",
+                                    Workbench.target.device || ""
+                                )
+                            } else {
+                                root.openPluginRequested("rtos")
                             }
                         }
                     }
 
                     // Donut State Breakdown + Priority Ladder
-                    Rectangle {
+                    RowLayout {
                         visible: root.rtosAgg.tasks.length > 0
                         Layout.fillWidth: true
-                        implicitHeight: taskChartRow.implicitHeight + Theme.s4 * 2
-                        radius: Theme.radiusXl
-                        color: Theme.bgSurface
-                        border.color: Theme.borderSubtle
-                        border.width: 1
+                        spacing: Theme.s6
 
                         RowLayout {
-                            id: taskChartRow
-                            anchors.fill: parent
-                            anchors.margins: Theme.s4
-                            spacing: Theme.s5
+                            spacing: Theme.s4
 
-                            // Task State Donut Chart + Legend
-                            RowLayout {
-                                spacing: Theme.s4
+                            Item {
+                                implicitWidth: 118
+                                implicitHeight: 118
 
-                                Item {
-                                    implicitWidth: 124
-                                    implicitHeight: 124
+                                Canvas {
+                                    id: taskDonutCanvas
+                                    anchors.fill: parent
+                                    Component.onCompleted: requestPaint()
+                                    onWidthChanged: requestPaint()
 
-                                    Canvas {
-                                        id: taskDonutCanvas
-                                        anchors.fill: parent
-                                        Component.onCompleted: requestPaint()
-                                        onWidthChanged: requestPaint()
+                                    onPaint: {
+                                        if (width <= 0 || height <= 0) return
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        var agg = root.rtosAgg
+                                        var tot = agg.tasks.length
+                                        var cx = width / 2
+                                        var cy = height / 2
+                                        var r = Math.min(cx, cy) - 10
+                                        if (tot <= 0) return
 
-                                        onPaint: {
-                                            if (width <= 0 || height <= 0) return
-                                            var ctx = getContext("2d")
-                                            ctx.clearRect(0, 0, width, height)
-                                            var agg = root.rtosAgg
-                                            var tot = agg.tasks.length
-                                            var cx = width / 2
-                                            var cy = height / 2
-                                            var r = Math.min(cx, cy) - 10
+                                        var slices = [
+                                            { cnt: agg.runningCnt, clr: Theme.hueEmerald.toString() },
+                                            { cnt: agg.readyCnt,   clr: Theme.hueCyan.toString() },
+                                            { cnt: agg.blockedCnt, clr: Theme.hueAmber.toString() },
+                                            { cnt: agg.otherCnt,   clr: Theme.hueSlate.toString() }
+                                        ]
 
-                                            if (tot <= 0) return
-
-                                            var slices = [
-                                                { cnt: agg.runningCnt, clr: Theme.hueEmerald.toString() },
-                                                { cnt: agg.readyCnt,   clr: Theme.hueCyan.toString() },
-                                                { cnt: agg.blockedCnt, clr: Theme.hueAmber.toString() },
-                                                { cnt: agg.otherCnt,   clr: Theme.hueSlate.toString() }
-                                            ]
-
-                                            var angle = -Math.PI / 2
-                                            ctx.lineWidth = 14
-                                            for (var s = 0; s < slices.length; ++s) {
-                                                if (slices[s].cnt <= 0) continue
-                                                var span = (slices[s].cnt / tot) * Math.PI * 2
-                                                ctx.strokeStyle = slices[s].clr
-                                                ctx.beginPath()
-                                                ctx.arc(cx, cy, r, angle, angle + span - (tot > 1 ? 0.04 : 0))
-                                                ctx.stroke()
-                                                angle += span
-                                            }
-                                        }
-                                    }
-
-                                    Column {
-                                        anchors.centerIn: parent
-                                        Text {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            text: String(root.rtosAgg.tasks.length)
-                                            font.family: Theme.fontMono
-                                            font.pixelSize: Theme.textXl
-                                            font.weight: Theme.weightBold
-                                            color: Theme.textPrimary
-                                        }
-                                        Text {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            text: qsTr("TASKS")
-                                            font.family: Theme.fontMono
-                                            font.pixelSize: 9
-                                            color: Theme.textMuted
+                                        var angle = -Math.PI / 2
+                                        ctx.lineWidth = 12
+                                        for (var s = 0; s < slices.length; ++s) {
+                                            if (slices[s].cnt <= 0) continue
+                                            var span = (slices[s].cnt / tot) * Math.PI * 2
+                                            ctx.strokeStyle = slices[s].clr
+                                            ctx.beginPath()
+                                            ctx.arc(cx, cy, r, angle, angle + span - (tot > 1 ? 0.04 : 0))
+                                            ctx.stroke()
+                                            angle += span
                                         }
                                     }
                                 }
 
-                                ColumnLayout {
-                                    spacing: Theme.s1 + 2
-                                    Repeater {
-                                        model: [
-                                            { label: "RUNNING", cnt: root.rtosAgg.runningCnt, clr: Theme.hueEmerald },
-                                            { label: "READY",   cnt: root.rtosAgg.readyCnt,   clr: Theme.hueCyan },
-                                            { label: "BLOCKED", cnt: root.rtosAgg.blockedCnt, clr: Theme.hueAmber },
-                                            { label: "OTHER",   cnt: root.rtosAgg.otherCnt,   clr: Theme.hueSlate }
-                                        ]
-                                        delegate: RowLayout {
-                                            id: legRow
-                                            required property var modelData
-                                            spacing: Theme.s2
-                                            Rectangle { width: 8; height: 8; radius: 4; color: legRow.modelData.clr }
-                                            Text {
-                                                text: legRow.modelData.label
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: Theme.textXs
-                                                color: Theme.textSecondary
-                                                Layout.preferredWidth: 68
-                                            }
-                                            Text {
-                                                text: String(legRow.modelData.cnt)
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: Theme.textXs
-                                                font.weight: Theme.weightBold
-                                                color: Theme.textPrimary
-                                            }
-                                        }
+                                Column {
+                                    anchors.centerIn: parent
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: String(root.rtosAgg.tasks.length)
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: Theme.textXl
+                                        font.weight: Theme.weightSemiBold
+                                        color: Theme.textPrimary
+                                    }
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: qsTr("Tasks")
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        color: Theme.textMuted
                                     }
                                 }
                             }
 
-                            Divider { orientation: Qt.Vertical; Layout.fillHeight: true }
-
-                            // Priority Distribution Ladder
                             ColumnLayout {
-                                Layout.fillWidth: true
                                 spacing: Theme.s1 + 2
-
-                                Text {
-                                    text: qsTr("PRIORITY SCHEDULING LADDER")
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: Theme.textXs
-                                    font.weight: Theme.weightBold
-                                    color: Theme.textSecondary
-                                }
-
                                 Repeater {
-                                    model: root.rtosAgg.byPriority
-
+                                    model: [
+                                        { label: qsTr("Running"), cnt: root.rtosAgg.runningCnt, clr: Theme.hueEmerald },
+                                        { label: qsTr("Ready"),   cnt: root.rtosAgg.readyCnt,   clr: Theme.hueCyan },
+                                        { label: qsTr("Blocked"), cnt: root.rtosAgg.blockedCnt, clr: Theme.hueAmber },
+                                        { label: qsTr("Other"),   cnt: root.rtosAgg.otherCnt,   clr: Theme.hueSlate }
+                                    ]
                                     delegate: RowLayout {
-                                        id: prioRow
+                                        id: legRow
                                         required property var modelData
-                                        Layout.fillWidth: true
                                         spacing: Theme.s2
-
-                                        Badge {
-                                            text: "P" + prioRow.modelData.priority
-                                            variant: prioRow.modelData.isCurrent ? "accent" : "neutral"
-                                            compact: true
+                                        Rectangle { width: 8; height: 8; radius: 4; color: legRow.modelData.clr }
+                                        Text {
+                                            text: legRow.modelData.label
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: Theme.textXs
+                                            color: Theme.textSecondary
+                                            Layout.preferredWidth: 64
                                         }
                                         Text {
-                                            Layout.preferredWidth: 112
-                                            text: prioRow.modelData.name
+                                            text: String(legRow.modelData.cnt)
                                             font.family: Theme.fontMono
                                             font.pixelSize: Theme.textXs
-                                            font.weight: prioRow.modelData.isCurrent ? Theme.weightBold : Theme.weightNormal
+                                            font.weight: Theme.weightSemiBold
                                             color: Theme.textPrimary
-                                            elide: Text.ElideRight
                                         }
-                                        AppProgressBar {
-                                            Layout.fillWidth: true
-                                            barHeight: 7
-                                            from: 0; to: 10
-                                            value: Math.max(1, Math.min(10, prioRow.modelData.priority + 1))
-                                            fillColor: prioRow.modelData.isCurrent ? Theme.accent : Theme.hueIndigo
-                                        }
-                                        Badge {
-                                            text: prioRow.modelData.state
-                                            variant: prioRow.modelData.state === "RUNNING" ? "success" : (prioRow.modelData.state === "BLOCKED" ? "warning" : "neutral")
-                                            compact: true
-                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Divider { orientation: Qt.Vertical; Layout.fillHeight: true }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.s1 + 2
+
+                            Text {
+                                text: qsTr("Priority Distribution")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textSm
+                                font.weight: Theme.weightMedium
+                                color: Theme.textSecondary
+                            }
+
+                            Repeater {
+                                model: root.rtosAgg.byPriority
+
+                                delegate: RowLayout {
+                                    id: prioRow
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    spacing: Theme.s2
+
+                                    Text {
+                                        Layout.preferredWidth: 26
+                                        text: "P" + prioRow.modelData.priority
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: Theme.textXs
+                                        font.weight: prioRow.modelData.isCurrent ? Theme.weightSemiBold : Theme.weightNormal
+                                        color: prioRow.modelData.isCurrent ? Theme.accent : Theme.textMuted
+                                    }
+                                    Text {
+                                        Layout.preferredWidth: 112
+                                        text: prioRow.modelData.name
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: Theme.textXs
+                                        font.weight: prioRow.modelData.isCurrent ? Theme.weightSemiBold : Theme.weightNormal
+                                        color: Theme.textPrimary
+                                        elide: Text.ElideRight
+                                    }
+                                    AppProgressBar {
+                                        Layout.fillWidth: true
+                                        barHeight: 6
+                                        from: 0; to: 10
+                                        value: Math.max(1, Math.min(10, prioRow.modelData.priority + 1))
+                                        fillColor: prioRow.modelData.isCurrent ? Theme.accent : Theme.hueIndigo
+                                    }
+                                    Text {
+                                        Layout.preferredWidth: 64
+                                        horizontalAlignment: Text.AlignRight
+                                        text: prioRow.modelData.state
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: Theme.textXs
+                                        color: prioRow.modelData.state === "RUNNING"
+                                            ? Theme.hueEmerald
+                                            : (prioRow.modelData.state === "BLOCKED" ? Theme.hueAmber : Theme.textMuted)
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Detailed 2-Column Task Cards
+                    Divider { visible: root.rtosAgg.tasks.length > 0; Layout.fillWidth: true }
+
+                    // Clean 2-column Task List Cards
                     GridLayout {
                         visible: root.rtosAgg.tasks.length > 0
                         Layout.fillWidth: true
                         columns: 2
-                        columnSpacing: Theme.s3
+                        columnSpacing: Theme.s4
                         rowSpacing: Theme.s3
 
                         Repeater {
@@ -875,12 +864,8 @@ Item {
                                 Layout.preferredWidth: 1
                                 implicitHeight: tCardCol.implicitHeight + Theme.s3 * 2
                                 radius: Theme.radiusLg
-                                color: modelData.isCurrent
-                                    ? Theme.alpha(Theme.hueEmerald, Theme.isDark ? 0.10 : 0.06)
-                                    : Theme.bgSurface
-                                border.color: modelData.isCurrent
-                                    ? Theme.alpha(Theme.hueEmerald, 0.55)
-                                    : Theme.borderSubtle
+                                color: Theme.bgSurface
+                                border.color: modelData.isCurrent ? Theme.alpha(Theme.accent, 0.55) : Theme.border
                                 border.width: 1
 
                                 ColumnLayout {
@@ -894,7 +879,7 @@ Item {
                                         spacing: Theme.s2
 
                                         StatusDot {
-                                            size: 7
+                                            size: 6
                                             color: tDetailCard.modelData.isCurrent ? Theme.hueEmerald : Theme.textMuted
                                             pulsing: tDetailCard.modelData.isCurrent
                                         }
@@ -902,17 +887,17 @@ Item {
                                             Layout.fillWidth: true
                                             text: tDetailCard.modelData.name
                                             font.family: Theme.fontMono
-                                            font.pixelSize: Theme.textMd
+                                            font.pixelSize: Theme.textSm
                                             font.weight: Theme.weightSemiBold
                                             color: Theme.textPrimary
                                             elide: Text.ElideRight
                                         }
-                                        Badge {
-                                            text: tDetailCard.modelData.state
-                                            variant: tDetailCard.modelData.state === "RUNNING" ? "success" : (tDetailCard.modelData.state === "BLOCKED" ? "warning" : "neutral")
-                                            compact: true
+                                        Text {
+                                            text: tDetailCard.modelData.state + " · P" + tDetailCard.modelData.priority
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: Theme.textXs
+                                            color: Theme.textSecondary
                                         }
-                                        Badge { text: "P" + tDetailCard.modelData.priority; variant: "neutral"; compact: true }
                                     }
 
                                     RowLayout {
@@ -921,7 +906,7 @@ Item {
 
                                         AppProgressBar {
                                             Layout.fillWidth: true
-                                            barHeight: 7
+                                            barHeight: 5
                                             from: 0; to: 100
                                             value: Math.max(0, Math.min(100, tDetailCard.modelData.stackUsedPeakPct))
                                             fillColor: tDetailCard.stClr
@@ -930,7 +915,7 @@ Item {
                                             text: tDetailCard.modelData.stackUsedPeakPct.toFixed(1) + "%"
                                             font.family: Theme.fontMono
                                             font.pixelSize: Theme.textXs
-                                            font.weight: Theme.weightBold
+                                            font.weight: Theme.weightSemiBold
                                             color: tDetailCard.stClr
                                         }
                                     }
@@ -967,296 +952,257 @@ Item {
                 }
 
                 // =============================================================
-                // SUB-VIEW 3: LIVE INFORMATION FLOW ("flow")
+                // SUB-VIEW 3: INFORMATION FLOW ("flow")
                 // =============================================================
                 ColumnLayout {
                     visible: root.section === "flow"
                     Layout.fillWidth: true
-                    spacing: Theme.s4
+                    spacing: Theme.s5
 
-                    // Live Architecture Bus Diagram
-                    Rectangle {
+                    RowLayout {
                         Layout.fillWidth: true
-                        implicitHeight: flowTopCol.implicitHeight + Theme.s4 * 2
-                        radius: Theme.radiusXl
-                        color: Theme.bgSurface
-                        border.color: Theme.border
-                        border.width: 1
+                        spacing: Theme.s3
 
                         ColumnLayout {
-                            id: flowTopCol
-                            anchors.fill: parent
-                            anchors.margins: Theme.s4
-                            spacing: Theme.s3
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: Theme.s3
-
-                                IconChip { icon: Icons.activity; hue: Theme.hueCyan; size: 36; iconSize: 17 }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-                                    Text {
-                                        text: "TELEMETRY // LIVE INFORMATION FLOW"
-                                        font.family: Theme.fontMono
-                                        font.pixelSize: 10
-                                        font.weight: Theme.weightBold
-                                        color: Theme.accent
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: qsTr("End-to-End Agent, Interlock, SWD Probe & RTT/UART Stream Topology")
-                                        font.family: Theme.fontSans
-                                        font.pixelSize: Theme.textLg
-                                        font.weight: Theme.weightSemiBold
-                                        color: Theme.textPrimary
-                                        elide: Text.ElideRight
-                                    }
-                                }
-
-                                GradientButton {
-                                    buttonSize: "sm"
-                                    iconName: Icons.sparkles
-                                    text: qsTr("Diagnose Stream")
-                                    onClicked: root.askAgentRequested(qsTr("Analyze recent RTT/UART logs, interlock events, and live telemetry stream for anomalies"))
-                                }
-                            }
-
-                            DataFlowDiagram {
-                                Layout.fillWidth: true
-                                taskCount: root.rtosAgg.tasks.length
-                                watchCount: watchProxy.count
-                                auditCount: auditProxy.count
-                                streamLines: rttProxy.count + uartProxy.count
-                                streamBytes: Number(root.rttObj.bytesReceived || 0) + Number(root.uartObj.bytesReceived || 0)
-                                streamActive: !!(root.rttObj.running || root.uartObj.running)
-                            }
-                        }
-                    }
-
-                    // Live Watch Signals Strip (when watched variables exist)
-                    Rectangle {
-                        visible: watchProxy.count > 0
-                        Layout.fillWidth: true
-                        implicitHeight: watchStripCol.implicitHeight + Theme.s3 * 2
-                        radius: Theme.radiusXl
-                        color: Theme.bgSurface
-                        border.color: Theme.borderSubtle
-                        border.width: 1
-
-                        ColumnLayout {
-                            id: watchStripCol
-                            anchors.fill: parent
-                            anchors.margins: Theme.s3
-                            spacing: Theme.s2
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: qsTr("LIVE DWARF SIGNALS")
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: 10
-                                    font.weight: Theme.weightBold
-                                    color: Theme.textMuted
-                                }
-                                AppButton {
-                                    buttonSize: "sm"
-                                    variant: "ghost"
-                                    iconName: Icons.variable
-                                    text: qsTr("Open Watch")
-                                    onClicked: root.openPluginRequested("watch")
-                                }
-                            }
-
-                            Flow {
-                                Layout.fillWidth: true
-                                spacing: Theme.s2
-
-                                Repeater {
-                                    model: Workbench.watchModel
-
-                                    delegate: Rectangle {
-                                        id: wMini
-                                        required property string expr
-                                        required property string display
-                                        required property string typeName
-                                        required property bool changed
-
-                                        implicitWidth: Math.max(150, wMiniCol.implicitWidth + Theme.s3 * 2)
-                                        implicitHeight: wMiniCol.implicitHeight + Theme.s2 * 2
-                                        radius: Theme.radiusMd + 1
-                                        color: Theme.bgElevated
-                                        border.color: changed ? Theme.alpha(Theme.hueCyan, 0.60) : Theme.borderSubtle
-                                        border.width: 1
-
-                                        ColumnLayout {
-                                            id: wMiniCol
-                                            anchors.fill: parent
-                                            anchors.margins: Theme.s2
-                                            spacing: 2
-
-                                            Text {
-                                                text: wMini.expr
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: 10
-                                                color: Theme.textSecondary
-                                            }
-                                            Text {
-                                                text: wMini.display
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: Theme.textMd
-                                                font.weight: Theme.weightBold
-                                                color: Theme.hueCyan
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Unified Chronological Information Stream
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: streamCol.implicitHeight + Theme.s4 * 2
-                        radius: Theme.radiusXl
-                        color: Theme.bgSurface
-                        border.color: Theme.borderSubtle
-                        border.width: 1
-
-                        ColumnLayout {
-                            id: streamCol
-                            anchors.fill: parent
-                            anchors.margins: Theme.s4
-                            spacing: Theme.s3
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: Theme.s2
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: qsTr("UNIFIED LIVE TELEMETRY TIMELINE")
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: Theme.textXs
-                                    font.weight: Theme.weightBold
-                                    color: Theme.textSecondary
-                                }
-
-                                Repeater {
-                                    model: [
-                                        { id: "all",    label: qsTr("All"),    hue: Theme.accent },
-                                        { id: "rtt",    label: "RTT",          hue: Theme.hueEmerald },
-                                        { id: "uart",   label: "UART",         hue: Theme.hueSky },
-                                        { id: "audit",  label: qsTr("Audit"),  hue: Theme.hueAmber },
-                                        { id: "engine", label: qsTr("RPC"),    hue: Theme.hueIndigo }
-                                    ]
-
-                                    delegate: Chip {
-                                        id: srcChip
-                                        required property var modelData
-                                        text: modelData.label
-                                        hue: modelData.hue
-                                        checkable: false
-                                        active: root.flowSourceFilter === modelData.id
-                                        onClicked: root.flowSourceFilter = srcChip.modelData.id
-                                    }
-                                }
-                            }
+                            Layout.fillWidth: true
+                            spacing: 2
 
                             Text {
-                                visible: root.flowFeed.length === 0
                                 Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                text: qsTr("No events recorded in the selected channels yet.")
+                                text: qsTr("Signal & Telemetry Flow")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXl
+                                font.weight: Theme.weightSemiBold
+                                color: Theme.textPrimary
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("End-to-end bus topology across Agent, Safety Gate, Probe, MCU, and live RTT/UART")
                                 font.family: Theme.fontSans
                                 font.pixelSize: Theme.textSm
-                                color: Theme.textMuted
+                                color: Theme.textSecondary
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        GradientButton {
+                            buttonSize: "sm"
+                            iconName: Icons.sparkles
+                            text: qsTr("Diagnose Stream")
+                            onClicked: root.askAgentRequested(qsTr("Analyze recent RTT/UART logs, interlock events, and live telemetry stream for anomalies"))
+                        }
+                    }
+
+                    DataFlowDiagram {
+                        Layout.fillWidth: true
+                        taskCount: root.rtosAgg.tasks.length
+                        watchCount: watchProxy.count
+                        auditCount: auditProxy.count
+                        streamLines: rttProxy.count + uartProxy.count
+                        streamBytes: Number(root.rttObj.bytesReceived || 0) + Number(root.uartObj.bytesReceived || 0)
+                        streamActive: !!(root.rttObj.running || root.uartObj.running)
+                    }
+
+                    // Live Watch Signals Strip (only if watched variables exist)
+                    ColumnLayout {
+                        visible: watchProxy.count > 0
+                        Layout.fillWidth: true
+                        spacing: Theme.s2
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("Live DWARF Watch Signals")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textMd
+                                font.weight: Theme.weightMedium
+                                color: Theme.textPrimary
+                            }
+                            AppButton {
+                                buttonSize: "sm"
+                                variant: "ghost"
+                                iconName: Icons.variable
+                                text: qsTr("Open Watch")
+                                onClicked: root.openPluginRequested("watch")
+                            }
+                        }
+
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Theme.s3
+
+                            Repeater {
+                                model: Workbench.watchModel
+
+                                delegate: Rectangle {
+                                    id: wMini
+                                    required property string expr
+                                    required property string display
+                                    required property string typeName
+                                    required property bool changed
+
+                                    implicitWidth: Math.max(150, wMiniCol.implicitWidth + Theme.s3 * 2)
+                                    implicitHeight: wMiniCol.implicitHeight + Theme.s2 * 2
+                                    radius: Theme.radiusMd
+                                    color: Theme.bgSurface
+                                    border.color: wMini.changed ? Theme.alpha(Theme.hueCyan, 0.55) : Theme.border
+                                    border.width: 1
+
+                                    ColumnLayout {
+                                        id: wMiniCol
+                                        anchors.fill: parent
+                                        anchors.margins: Theme.s2
+                                        spacing: 2
+
+                                        Text {
+                                            text: wMini.expr
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: Theme.textXs
+                                            color: Theme.textSecondary
+                                        }
+                                        Text {
+                                            text: wMini.display
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: Theme.textMd
+                                            font.weight: Theme.weightSemiBold
+                                            color: Theme.hueCyan
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Divider { Layout.fillWidth: true }
+
+                    // Unified Chronological Information Stream
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.s3
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.s2
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("Unified Telemetry Stream")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textMd
+                                font.weight: Theme.weightMedium
+                                color: Theme.textPrimary
                             }
 
-                            ColumnLayout {
-                                visible: root.flowFeed.length > 0
-                                Layout.fillWidth: true
-                                spacing: 4
+                            Repeater {
+                                model: [
+                                    { id: "all",    label: qsTr("All"),    hue: Theme.accent },
+                                    { id: "rtt",    label: "RTT",          hue: Theme.hueEmerald },
+                                    { id: "uart",   label: "UART",         hue: Theme.hueSky },
+                                    { id: "audit",  label: qsTr("Audit"),  hue: Theme.hueAmber },
+                                    { id: "engine", label: qsTr("RPC"),    hue: Theme.hueIndigo }
+                                ]
 
-                                Repeater {
-                                    model: root.flowFeed
+                                delegate: Chip {
+                                    id: srcChip
+                                    required property var modelData
+                                    text: modelData.label
+                                    hue: modelData.hue
+                                    checkable: false
+                                    active: root.flowSourceFilter === modelData.id
+                                    onClicked: root.flowSourceFilter = srcChip.modelData.id
+                                }
+                            }
+                        }
 
-                                    delegate: Rectangle {
-                                        id: evRow
-                                        required property var modelData
-                                        readonly property bool isErr: modelData.level === "error"
-                                        readonly property bool isWarn: modelData.level === "warn"
+                        Text {
+                            visible: root.flowFeed.length === 0
+                            Layout.fillWidth: true
+                            Layout.topMargin: Theme.s4
+                            Layout.bottomMargin: Theme.s4
+                            horizontalAlignment: Text.AlignHCenter
+                            text: qsTr("No events recorded in the selected channels yet.")
+                            font.family: Theme.fontSans
+                            font.pixelSize: Theme.textSm
+                            color: Theme.textMuted
+                        }
 
-                                        Layout.fillWidth: true
-                                        implicitHeight: evContent.implicitHeight + Theme.s2 * 2
-                                        radius: Theme.radiusMd
-                                        color: isErr
+                        ColumnLayout {
+                            visible: root.flowFeed.length > 0
+                            Layout.fillWidth: true
+                            spacing: 0
+
+                            Repeater {
+                                model: root.flowFeed
+
+                                delegate: Item {
+                                    id: evRow
+                                    required property var modelData
+                                    readonly property bool isErr: modelData.level === "error"
+                                    readonly property bool isWarn: modelData.level === "warn"
+
+                                    Layout.fillWidth: true
+                                    implicitHeight: evContent.implicitHeight + Theme.s2 * 2
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: evRow.isErr
                                             ? Theme.dangerSubtle
-                                            : (isWarn ? Theme.warningSubtle : Theme.bgElevated)
-                                        border.color: isErr
-                                            ? Theme.alpha(Theme.danger, 0.35)
-                                            : Theme.borderSubtle
-                                        border.width: 1
+                                            : (evRow.isWarn ? Theme.warningSubtle : "transparent")
+                                    }
 
-                                        RowLayout {
-                                            id: evContent
-                                            anchors.fill: parent
-                                            anchors.margins: Theme.s2
-                                            spacing: Theme.s2
+                                    RowLayout {
+                                        id: evContent
+                                        anchors.fill: parent
+                                        anchors.margins: Theme.s2
+                                        spacing: Theme.s3
 
-                                            Rectangle {
-                                                implicitWidth: 52
-                                                implicitHeight: 18
-                                                radius: Theme.radiusSm
-                                                color: Theme.alpha(evRow.modelData.color, 0.16)
-                                                border.color: Theme.alpha(evRow.modelData.color, 0.45)
-                                                border.width: 1
+                                        Text {
+                                            Layout.preferredWidth: 50
+                                            text: evRow.modelData.source
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: Theme.textXs
+                                            font.weight: Theme.weightSemiBold
+                                            color: evRow.modelData.color
+                                        }
 
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: evRow.modelData.source
-                                                    font.family: Theme.fontMono
-                                                    font.pixelSize: 9
-                                                    font.weight: Theme.weightBold
-                                                    color: evRow.modelData.color
-                                                }
-                                            }
+                                        Text {
+                                            Layout.preferredWidth: 78
+                                            text: evRow.modelData.timeText
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: Theme.textXs
+                                            color: Theme.textMuted
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
 
                                             Text {
-                                                Layout.preferredWidth: 82
-                                                text: evRow.modelData.timeText
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: 10
-                                                color: Theme.textMuted
-                                            }
-
-                                            ColumnLayout {
                                                 Layout.fillWidth: true
-                                                spacing: 1
-
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    text: evRow.modelData.headline
-                                                    font.family: Theme.fontMono
-                                                    font.pixelSize: Theme.textXs
-                                                    color: Theme.textPrimary
-                                                    wrapMode: Text.Wrap
-                                                }
-                                                Text {
-                                                    visible: evRow.modelData.detail.length > 0
-                                                    Layout.fillWidth: true
-                                                    text: evRow.modelData.detail
-                                                    font.family: Theme.fontSans
-                                                    font.pixelSize: Theme.textXs
-                                                    color: Theme.textSecondary
-                                                    wrapMode: Text.Wrap
-                                                }
+                                                text: evRow.modelData.headline
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: Theme.textXs
+                                                color: Theme.textPrimary
+                                                wrapMode: Text.Wrap
+                                            }
+                                            Text {
+                                                visible: evRow.modelData.detail.length > 0
+                                                Layout.fillWidth: true
+                                                text: evRow.modelData.detail
+                                                font.family: Theme.fontSans
+                                                font.pixelSize: Theme.textXs
+                                                color: Theme.textSecondary
+                                                wrapMode: Text.Wrap
                                             }
                                         }
+                                    }
+
+                                    Divider {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
                                     }
                                 }
                             }

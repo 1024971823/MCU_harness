@@ -77,6 +77,7 @@ AppDialog {
         out.push({ category: qsTr("Hardware"),  icon: Icons.unplug,     hue: Theme.hueSlate,   label: qsTr("Disconnect Debug Probe"),     shortcut: "",       action: "probeDisconnect", payload: null })
         out.push({ category: qsTr("Hardware"),  icon: Icons.pause,      hue: Theme.hueAmber,   label: qsTr("Halt Target Core"),           shortcut: "",       action: "probeHalt",       payload: null })
         out.push({ category: qsTr("Hardware"),  icon: Icons.play,       hue: Theme.hueEmerald, label: qsTr("Resume Target Core"),         shortcut: "",       action: "probeResume",     payload: null })
+        out.push({ category: qsTr("Hardware"),  icon: Icons.download,   hue: Theme.accent,     label: qsTr("Flash Firmware to Target"),   shortcut: "",       action: "probeFlash",      payload: null })
         out.push({ category: qsTr("Hardware"),  icon: Icons.refresh,    hue: Theme.hueCyan,    label: qsTr("Refresh Hardware Telemetry"), shortcut: "F5",     action: "refresh",         payload: null })
 
         out.push({ category: qsTr("Workspace"), icon: Icons.squarePen,  hue: Theme.brandB,     label: qsTr("New Chat"),                   shortcut: "Ctrl+N", action: "newSession",        payload: null })

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import McuStudio
 import "../components"
@@ -15,6 +16,11 @@ Item {
 
     property bool statusCardExpanded: true
     property bool _deviceEdited: false
+    property string customFirmwarePath: ""
+    property bool flashVerify: true
+    property bool flashResetRun: true
+    readonly property string effectiveFirmwarePath: customFirmwarePath.length > 0 ? customFirmwarePath : (targetObj.elfPath || "")
+    readonly property bool isBinFirmware: effectiveFirmwarePath.toLowerCase().endsWith(".bin")
     property string selectedBackend: {
         var b = probeObj.backend || Settings.probeBackend || "jlink"
         return (b === "jlink" || b === "openocd" || b === "mock") ? b : "jlink"
@@ -31,9 +37,22 @@ Item {
             }
         }
         function onProbeActionFinished(action, ok, message) {
-            if (action === "connect" || action === "disconnect" || !ok) {
-                root.toastRequested(message, ok ? (action === "connect" ? "success" : "info") : "error")
+            if (action === "connect" || action === "disconnect" || action === "flash" || !ok) {
+                root.toastRequested(message, ok ? (action === "disconnect" ? "info" : "success") : "error")
             }
+        }
+    }
+
+    FileDialog {
+        id: flashFileDlg
+        title: qsTr("Select Firmware Image")
+        nameFilters: [qsTr("Firmware files (*.elf *.hex *.bin)"), qsTr("All files (*)")]
+        onAccepted: {
+            var p = selectedFile.toString()
+            if (p.indexOf("file://") === 0) {
+                p = decodeURIComponent(p.slice(7))
+            }
+            root.customFirmwarePath = p
         }
     }
 
@@ -370,6 +389,15 @@ Item {
                                     enabled: !!root.probeObj.connected
                                     onClicked: confirmResetDlg.open()
                                 }
+
+                                AppButton {
+                                    buttonSize: "sm"
+                                    variant: root.probeObj.connected ? "primary" : "secondary"
+                                    iconName: Icons.download
+                                    text: Workbench.flashing ? qsTr("Flashing…") : qsTr("Flash")
+                                    enabled: !Workbench.flashing && root.effectiveFirmwarePath.length > 0
+                                    onClicked: confirmFlashDlg.open()
+                                }
                             }
                         }
                     }
@@ -508,6 +536,98 @@ Item {
                                             Utils.copyToClipboard(artRow.modelData.path)
                                             root.toastRequested(qsTr("Copied path"), "info")
                                         }
+                                    }
+                                }
+                            }
+
+                            Divider { Layout.fillWidth: true }
+
+                            // Firmware Flashing Section
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.s2
+
+                                Text {
+                                    text: qsTr("Firmware Flash")
+                                    font.family: Theme.fontSans
+                                    font.pixelSize: Theme.textSm
+                                    font.weight: Theme.weightSemiBold
+                                    color: Theme.textPrimary
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.s2
+
+                                    AppTextField {
+                                        id: fwPathField
+                                        Layout.fillWidth: true
+                                        monospace: true
+                                        enabled: !Workbench.flashing
+                                        text: root.effectiveFirmwarePath
+                                        placeholderText: qsTr("Select .elf / .hex / .bin firmware...")
+                                        onTextEdited: root.customFirmwarePath = text
+                                    }
+
+                                    IconButton {
+                                        buttonSize: 32
+                                        iconSize: 15
+                                        iconName: Icons.folderOpen
+                                        enabled: !Workbench.flashing
+                                        tooltipText: qsTr("Browse firmware image")
+                                        onClicked: flashFileDlg.open()
+                                    }
+                                }
+
+                                RowLayout {
+                                    visible: root.isBinFirmware
+                                    Layout.fillWidth: true
+                                    spacing: Theme.s2
+
+                                    Text {
+                                        text: qsTr("Base Addr")
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        color: Theme.textSecondary
+                                    }
+
+                                    AppTextField {
+                                        id: flashAddrField
+                                        Layout.fillWidth: true
+                                        monospace: true
+                                        enabled: !Workbench.flashing
+                                        text: "0x08000000"
+                                        placeholderText: "0x08000000"
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.s3
+
+                                    AppCheckBox {
+                                        text: qsTr("Verify")
+                                        checked: root.flashVerify
+                                        enabled: !Workbench.flashing
+                                        onToggled: root.flashVerify = checked
+                                    }
+
+                                    AppCheckBox {
+                                        text: qsTr("Reset & Run")
+                                        checked: root.flashResetRun
+                                        enabled: !Workbench.flashing
+                                        onToggled: root.flashResetRun = checked
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    GradientButton {
+                                        buttonSize: "sm"
+                                        iconName: Icons.download
+                                        loading: Workbench.flashing
+                                        enabled: !Workbench.flashing && root.effectiveFirmwarePath.length > 0
+                                        text: Workbench.flashing ? qsTr("Flashing…") : qsTr("Flash Firmware")
+                                        onClicked: confirmFlashDlg.open()
                                     }
                                 }
                             }
@@ -707,6 +827,70 @@ Item {
                     Workbench.probeReset(false)
                     root.toastRequested(qsTr("Target reset & running"), "info")
                     confirmResetDlg.close()
+                }
+            }
+        ]
+    }
+
+    // Firmware Flash Confirmation Dialog
+    AppDialog {
+        id: confirmFlashDlg
+        dialogWidth: 480
+        iconName: Icons.download
+        iconColor: Theme.accent
+        stripColor: Theme.accent
+        title: qsTr("Flash Firmware to Target?")
+        subtitle: qsTr("Program the selected image into MCU internal Flash via %1.").arg(root.selectedBackend.toUpperCase())
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.s2
+
+            KeyValueRow {
+                label: qsTr("Target Device")
+                value: deviceField.text.trim() || root.targetObj.device || "STM32"
+                monospace: true
+            }
+            KeyValueRow {
+                label: qsTr("Firmware")
+                value: root.effectiveFirmwarePath
+                monospace: true
+                middleElide: true
+            }
+            KeyValueRow {
+                visible: root.isBinFirmware
+                label: qsTr("Load Address")
+                value: flashAddrField.text.trim() || "0x08000000"
+                monospace: true
+            }
+            KeyValueRow {
+                label: qsTr("Options")
+                value: (root.flashVerify ? qsTr("Verify") : qsTr("No verify")) + " · " + (root.flashResetRun ? qsTr("Reset & Run") : qsTr("Stay halted"))
+            }
+        }
+
+        footer: [
+            Item { Layout.fillWidth: true },
+            AppButton {
+                variant: "ghost"
+                text: qsTr("Cancel")
+                onClicked: confirmFlashDlg.close()
+            },
+            GradientButton {
+                buttonSize: "sm"
+                iconName: Icons.download
+                text: qsTr("Flash Now")
+                onClicked: {
+                    Workbench.probeFlash(
+                        root.effectiveFirmwarePath,
+                        root.isBinFirmware ? flashAddrField.text.trim() : "",
+                        root.flashVerify,
+                        root.flashResetRun,
+                        root.flashResetRun,
+                        root.selectedBackend,
+                        deviceField.text.trim()
+                    )
+                    confirmFlashDlg.close()
                 }
             }
         ]
