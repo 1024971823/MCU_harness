@@ -49,6 +49,7 @@ class WorkbenchController : public QObject {
     Q_PROPERTY(QVariantMap rtt READ rtt NOTIFY telemetryChanged)
     Q_PROPERTY(QVariantMap uart READ uart NOTIFY telemetryChanged)
     Q_PROPERTY(QVariantMap rtos READ rtos NOTIFY telemetryChanged)
+    Q_PROPERTY(bool flashing READ flashing NOTIFY probeFlashingChanged)
 
     Q_PROPERTY(QObject *messagesModel READ messagesModel CONSTANT)
     Q_PROPERTY(QObject *playbooksModel READ playbooksModel CONSTANT)
@@ -98,6 +99,7 @@ public:
     QVariantMap rtt() const { return m_rtt; }
     QVariantMap uart() const { return m_uart; }
     QVariantMap rtos() const { return m_rtos; }
+    bool flashing() const { return m_flashing; }
 
     QObject *messagesModel() const;
     QObject *playbooksModel() const;
@@ -163,6 +165,13 @@ public:
     Q_INVOKABLE void probeHalt();
     Q_INVOKABLE void probeResume();
     Q_INVOKABLE void probeReset(bool haltOnReset);
+    Q_INVOKABLE void probeFlash(const QString &firmwarePath = QString(),
+                                const QString &addressHex = QString(),
+                                bool verify = true,
+                                bool resetAfter = true,
+                                bool runAfter = true,
+                                const QString &backend = QString(),
+                                const QString &device = QString());
     Q_INVOKABLE void rttStart(int channel = 0);
     Q_INVOKABLE void rttStop();
     Q_INVOKABLE void rttWrite(const QString &text);
@@ -209,6 +218,7 @@ signals:
     void sessionChanged();
     void telemetryChanged();
     void probeActionFinished(const QString &action, bool ok, const QString &message);
+    void probeFlashingChanged();
     void tokenUsageChanged();
     void pendingApprovalsChanged();
 
@@ -263,6 +273,7 @@ private:
     bool m_telemetryInFlight = false;
     bool m_rttLogsInFlight = false;
     bool m_uartLogsInFlight = false;
+    bool m_flashing = false;
     bool m_windowMinimized = false;
 
     QString m_engineStatus = QStringLiteral("stopped");

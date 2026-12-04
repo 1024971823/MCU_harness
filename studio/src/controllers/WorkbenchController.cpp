@@ -15,6 +15,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTimer>
@@ -698,6 +699,12 @@ void WorkbenchController::applyTelemetrySnapshot(const QJsonObject &snap) {
         const QString curTask = ro.value(QStringLiteral("current_task")).toString();
         rtosMap.insert(QStringLiteral("currentTask"), curTask);
         rtosMap.insert(QStringLiteral("error"), ro.value(QStringLiteral("error")).toString());
+        rtosMap.insert(QStringLiteral("probeConnected"), ro.value(QStringLiteral("probe_connected")).toBool(true));
+        rtosMap.insert(QStringLiteral("elfMismatch"), ro.value(QStringLiteral("elf_mismatch")).toBool(false));
+        rtosMap.insert(QStringLiteral("elfMismatchDetail"), ro.value(QStringLiteral("elf_mismatch_detail")).toString());
+        if (ro.contains(QStringLiteral("reported_task_count")) && !ro.value(QStringLiteral("reported_task_count")).isNull()) {
+            rtosMap.insert(QStringLiteral("reportedTaskCount"), ro.value(QStringLiteral("reported_task_count")).toInteger(0));
+        }
         m_rtos = rtosMap;
         m_rtosTasks->updateTasks(ro.value(QStringLiteral("tasks")).toArray(), curTask);
         m_rtosHazards->updateHazards(ro.value(QStringLiteral("hazards")).toArray());
@@ -1256,6 +1263,96 @@ void WorkbenchController::probeReset(bool haltOnReset) {
         }
         refreshSnapshot();
     });
+}
+
+void WorkbenchController::probeFlash(const QString &firmwarePath,
+                                     const QString &addressHex,
+                                     bool verify,
+                                     bool resetAfter,
+                                     bool runAfter,
+                                     const QString &backend,
+                                     const QString &device) {
+    if (m_flashing) {
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        const QString msg = tr("Backend engine is offline.");
+        m_probe.insert(QStringLiteral("error"), msg);
+        emit telemetryChanged();
+        emit probeActionFinished(QStringLiteral("flash"), false, msg);
+        return;
+    }
+
+    const QString reqBackend = backend.trimmed().toLower();
+    const QString reqDevice = device.trimmed();
+    QString reqFw = firmwarePath.trimmed();
+    const QUrl fwUrl(reqFw);
+    if (fwUrl.isLocalFile()) {
+        reqFw = fwUrl.toLocalFile();
+    }
+    const QString reqAddr = addressHex.trimmed();
+
+    m_flashing = true;
+    emit probeFlashingChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("flash"));
+    if (!reqFw.isEmpty()) {
+        params.insert(QStringLiteral("firmware_path"), reqFw);
+    }
+    if (!reqAddr.isEmpty()) {
+        params.insert(QStringLiteral("address"), reqAddr);
+    }
+    params.insert(QStringLiteral("verify"), verify);
+    params.insert(QStringLiteral("reset_after"), resetAfter);
+    params.insert(QStringLiteral("run_after"), runAfter);
+    if (!reqBackend.isEmpty()) {
+        params.insert(QStringLiteral("backend"), reqBackend);
+    }
+    if (!reqDevice.isEmpty()) {
+        params.insert(QStringLiteral("device"), reqDevice);
+    }
+
+    m_engine->sendRequest(
+        QStringLiteral("probe"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            m_flashing = false;
+            emit probeFlashingChanged();
+            if (ok) {
+                const QString fw = res.value(QStringLiteral("firmware_path")).toString();
+                const QString fwName = fw.isEmpty() ? tr("firmware") : QFileInfo(fw).fileName();
+                const qint64 bytes = res.value(QStringLiteral("bytes_written")).toInteger(0);
+                const double dur = res.value(QStringLiteral("duration_s")).toDouble(0.0);
+                const double kb = bytes > 0 ? static_cast<double>(bytes) / 1024.0 : 0.0;
+                const QString msg = tr("Flashed %1 (%2 KB in %3s)")
+                                        .arg(fwName)
+                                        .arg(kb, 0, 'f', 1)
+                                        .arg(dur, 0, 'f', 2);
+                m_probe.insert(QStringLiteral("error"), QString());
+                m_engineLogs->appendEntry(
+                    0,
+                    static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                    QStringLiteral("[flash] ") + msg,
+                    QStringLiteral("info"));
+                emit telemetryChanged();
+                emit probeActionFinished(QStringLiteral("flash"), true, msg);
+                refreshSnapshot();
+                QTimer::singleShot(600, this, &WorkbenchController::refreshSnapshot);
+            } else {
+                const QString msg = err.isEmpty() ? tr("Firmware flash failed") : err;
+                m_probe.insert(QStringLiteral("error"), msg);
+                m_engineLogs->appendEntry(
+                    0,
+                    static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                    QStringLiteral("[flash] ") + msg,
+                    QStringLiteral("error"));
+                emit telemetryChanged();
+                emit probeActionFinished(QStringLiteral("flash"), false, msg);
+                refreshSnapshot();
+            }
+        },
+        120000);
 }
 
 void WorkbenchController::rttStart(int channel) {
