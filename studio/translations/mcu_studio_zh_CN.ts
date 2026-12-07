@@ -90,219 +90,249 @@
 <context>
     <name>AiConnectDialog</name>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="40"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="41"/>
         <source>Custom API</source>
         <translation>自定义 API</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="75"/>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="362"/>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="425"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="77"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="365"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="454"/>
         <source>Please enter an http(s):// Base URL for Custom API</source>
         <translation>请输入以 http:// 或 https:// 开头的自定义 API Base URL</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="92"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="94"/>
         <source>Please enter an API key for %1, or switch to Ollama / vLLM / Custom API.</source>
         <translation>请输入 %1 的 API 密钥，或切换至 Ollama / vLLM / 自定义 API。</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="114"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="117"/>
         <source>Signed in &amp; AI connected</source>
         <translation>账号已登录，AI 已就绪</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="115"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="118"/>
         <source>AI model connected</source>
         <translation>AI 模型已连接</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="122"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="125"/>
         <source>Failed to connect AI model</source>
         <translation>连接 AI 模型失败</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="130"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="133"/>
         <source>Connect AI Model or Account</source>
         <translation>接入 AI 模型或账号登录</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="131"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="134"/>
         <source>Hardware tools work offline; connect a model API or sign in to enable AI chat and skills</source>
         <translation>硬件调试工具可离线直接运行；接入模型 API 或登录账号即可启用智能体对话与技能</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="158"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="161"/>
         <source>AI chat &amp; skill automation require an API endpoint or account session (%1).</source>
         <translation>使用智能体对话与技能自动化需先配置 API 端点或登录账号（%1）。</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="174"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="177"/>
         <source>Connect API / Custom Endpoint</source>
         <translation>接入 API 密钥 / 自定义端点</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="175"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="178"/>
         <source>Sign In with Account</source>
         <translation>使用账号登录</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="194"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="197"/>
         <source>Provider</source>
         <translation>模型服务商</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="267"/>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="647"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="270"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="676"/>
         <source>Compatibility Protocol</source>
         <translation>兼容协议</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="279"/>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="659"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="282"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="688"/>
         <source>OpenAI</source>
         <translation>OpenAI</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="280"/>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="660"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="283"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="689"/>
         <source>Responses</source>
         <translation>Responses</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="281"/>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="661"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="284"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="690"/>
         <source>Anthropic</source>
         <translation>Anthropic</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="282"/>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="662"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="285"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="691"/>
         <source>Gemini</source>
         <translation>Gemini</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="307"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="310"/>
         <source>API Base URL (Required)</source>
         <translation>API Base URL（必填）</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="307"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="310"/>
         <source>Base URL (Optional)</source>
         <translation>Base URL（可选）</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="336"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="339"/>
         <source>Model ID</source>
         <translation>模型 ID</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="359"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="362"/>
         <source>Fetch</source>
         <translation>拉取模型</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="384"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="387"/>
         <source>API Key</source>
         <translation>API 密钥</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="395"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="398"/>
         <source>sk-... (optional for keyless local endpoints)</source>
         <translation>sk-...（无鉴权本地端点可留空）</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="410"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="413"/>
+        <source>Reasoning Effort</source>
+        <translation>思考强度</translation>
+    </message>
+    <message>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="424"/>
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="425"/>
+        <source>Off</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="426"/>
+        <source>Low</source>
+        <translation>低</translation>
+    </message>
+    <message>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="427"/>
+        <source>Med</source>
+        <translation>中</translation>
+    </message>
+    <message>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="428"/>
+        <source>High</source>
+        <translation>高</translation>
+    </message>
+    <message>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="439"/>
         <source>Remember key securely (0600 config)</source>
         <translation>以 0600 权限安全保存密钥</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="422"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="451"/>
         <source>Test Connection</source>
         <translation>测试连接</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="511"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="540"/>
         <source>Signed in as %1</source>
         <translation>已登录账号：%1</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="512"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="541"/>
         <source>Workspace Account Sign-In</source>
         <translation>工作区账号登录</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="523"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="552"/>
         <source>Active</source>
         <translation>已登录</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="523"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="552"/>
         <source>Signed Out</source>
         <translation>未登录</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="529"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="558"/>
         <source>Authenticate via your team or cloud gateway account to bind model routing automatically.</source>
         <translation>通过团队或云端网关账号鉴权，自动绑定模型路由与访问凭证。</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="549"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="578"/>
         <source>Account Email</source>
         <translation>账号邮箱</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="572"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="601"/>
         <source>Account Gateway URL</source>
         <translation>账号网关地址</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="601"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="630"/>
         <source>Access Token / Credential</source>
         <translation>访问令牌 / 凭证</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="626"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="655"/>
         <source>Default Model (Optional)</source>
         <translation>默认模型（可选）</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="676"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="705"/>
         <source>Offline License...</source>
         <translation>离线许可证...</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="689"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="718"/>
         <source>Sign Out</source>
         <translation>退出登录</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="693"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="722"/>
         <source>Signed out from account</source>
         <translation>已退出当前账号</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="740"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="769"/>
         <source>Offline Mock Mode</source>
         <translation>离线模拟模式</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="747"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="776"/>
         <source>Advanced Settings</source>
         <translation>高级设置</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="756"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="785"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="761"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="790"/>
         <source>Sign In &amp; Connect</source>
         <translation>登录并连接</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/AiConnectDialog.qml" line="761"/>
+        <location filename="../qml/dialogs/AiConnectDialog.qml" line="790"/>
         <source>Connect &amp; Enable AI</source>
         <translation>连接并启用 AI</translation>
     </message>
@@ -1123,6 +1153,7 @@
         <location filename="../qml/dialogs/CommandPalette.qml" line="90"/>
         <location filename="../qml/dialogs/CommandPalette.qml" line="91"/>
         <location filename="../qml/dialogs/CommandPalette.qml" line="92"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="93"/>
         <source>Workspace</source>
         <translation>工作区</translation>
     </message>
@@ -1138,81 +1169,86 @@
     </message>
     <message>
         <location filename="../qml/dialogs/CommandPalette.qml" line="91"/>
+        <source>Cycle Reasoning Effort</source>
+        <translation>切换思考强度</translation>
+    </message>
+    <message>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="92"/>
         <source>Compact Conversation Context</source>
         <translation>压缩对话上下文</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="93"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="94"/>
         <source>Toggle Threads Sidebar</source>
         <translation>切换会话列表侧边栏</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="94"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="95"/>
         <source>Toggle Plugin Panel</source>
         <translation>切换插件面板</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="137"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="138"/>
         <source>Type a plugin, skill, page, or hardware action...</source>
         <translation>输入插件、技能、页面或硬件操作...</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="271"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="272"/>
         <source>No matching commands</source>
         <translation>无匹配命令</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="92"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="93"/>
         <source>Open Project Directory...</source>
         <translation>打开工程目录...</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="93"/>
         <location filename="../qml/dialogs/CommandPalette.qml" line="94"/>
         <location filename="../qml/dialogs/CommandPalette.qml" line="95"/>
         <location filename="../qml/dialogs/CommandPalette.qml" line="96"/>
         <location filename="../qml/dialogs/CommandPalette.qml" line="97"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="98"/>
         <source>View</source>
         <translation>视图</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="95"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="96"/>
         <source>Toggle Light / Dark Theme</source>
         <translation>切换深浅主题</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="97"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="98"/>
         <source>Switch Language (EN / 中文)</source>
         <translation>切换语言 (EN / 中文)</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="99"/>
         <location filename="../qml/dialogs/CommandPalette.qml" line="100"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="101"/>
         <source>Account</source>
         <translation>账户</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="99"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="100"/>
         <source>Manage License</source>
         <translation>管理许可证</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="100"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="101"/>
         <source>Check for Updates</source>
         <translation>检查更新</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="101"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="102"/>
         <source>Help</source>
         <translation>帮助</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="101"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="102"/>
         <source>About MCU Harness Studio</source>
         <translation>关于 MCU Harness Studio</translation>
     </message>
     <message>
-        <location filename="../qml/dialogs/CommandPalette.qml" line="96"/>
+        <location filename="../qml/dialogs/CommandPalette.qml" line="97"/>
         <source>Replay Entrance Animation</source>
         <translation>重播入场动画</translation>
     </message>
@@ -1235,92 +1271,122 @@
         <translation>交互审批</translation>
     </message>
     <message>
+        <location filename="../qml/chat/Composer.qml" line="171"/>
+        <source>Off</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <location filename="../qml/chat/Composer.qml" line="172"/>
+        <source>Low</source>
+        <translation>低</translation>
+    </message>
+    <message>
         <location filename="../qml/chat/Composer.qml" line="173"/>
+        <source>Med</source>
+        <translation>中</translation>
+    </message>
+    <message>
+        <location filename="../qml/chat/Composer.qml" line="174"/>
+        <source>High</source>
+        <translation>高</translation>
+    </message>
+    <message>
+        <location filename="../qml/chat/Composer.qml" line="175"/>
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <location filename="../qml/chat/Composer.qml" line="198"/>
         <source>Attach Image or Schematic</source>
         <translation>附加图片或原理图</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="175"/>
+        <location filename="../qml/chat/Composer.qml" line="200"/>
         <source>Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)</source>
         <translation>图片文件 (*.png *.jpg *.jpeg *.webp *.bmp *.gif)</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="326"/>
+        <location filename="../qml/chat/Composer.qml" line="351"/>
         <source>Remove attachment</source>
         <translation>移除附件</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="346"/>
+        <location filename="../qml/chat/Composer.qml" line="371"/>
         <source>Connect an API or sign in to chat with Agent (/status and /help work offline)…</source>
         <translation>接入 API 或登录账号以使用智能体对话（/status 与 /help 支持离线运行）…</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="347"/>
+        <location filename="../qml/chat/Composer.qml" line="372"/>
         <source>Ask a question, type / for skills, @ for context, or paste an image (Ctrl+V)…</source>
         <translation>输入问题，/ 唤起技能，@ 引用上下文，或直接 Ctrl+V 粘贴图片…</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="480"/>
+        <location filename="../qml/chat/Composer.qml" line="505"/>
         <source>Skills</source>
         <translation>技能</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="490"/>
+        <location filename="../qml/chat/Composer.qml" line="515"/>
         <source>Skills &amp; slash commands</source>
         <translation>技能与斜杠命令</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="501"/>
+        <location filename="../qml/chat/Composer.qml" line="526"/>
         <source>Mention file, symbol, RTOS, RTT, or Fault (@)</source>
         <translation>引用文件、符号、RTOS、RTT 或故障状态 (@)</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="518"/>
+        <location filename="../qml/chat/Composer.qml" line="543"/>
         <source>Attach image or schematic (or Ctrl+V paste)</source>
         <translation>附加图片或原理图（支持 Ctrl+V 粘贴）</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="529"/>
+        <location filename="../qml/chat/Composer.qml" line="554"/>
         <source>Compact conversation context (/compact)</source>
         <translation>压缩对话上下文 (/compact)</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="564"/>
+        <location filename="../qml/chat/Composer.qml" line="589"/>
         <source>Connect AI</source>
         <translation>接入 AI</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="577"/>
+        <location filename="../qml/chat/Composer.qml" line="602"/>
         <source>Connect API key or sign in to enable AI chat</source>
         <translation>接入 API 密钥或登录账号以启用 AI 对话</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="578"/>
+        <location filename="../qml/chat/Composer.qml" line="603"/>
         <source>Configure LLM provider &amp; model</source>
         <translation>配置 LLM 服务商与模型</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="589"/>
+        <location filename="../qml/chat/Composer.qml" line="614"/>
         <source>Hide thinking chain</source>
         <translation>隐藏思考链</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="589"/>
+        <location filename="../qml/chat/Composer.qml" line="614"/>
         <source>Show thinking chain</source>
         <translation>显示思考链</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="623"/>
+        <location filename="../qml/chat/Composer.qml" line="648"/>
+        <source>Thinking effort: %1 (click to cycle)</source>
+        <translation>思考强度：%1（点击循环切换）</translation>
+    </message>
+    <message>
+        <location filename="../qml/chat/Composer.qml" line="682"/>
         <source>Click to cycle safety interlock mode</source>
         <translation>点击切换安全互锁模式</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="701"/>
+        <location filename="../qml/chat/Composer.qml" line="760"/>
         <source>Stop generation</source>
         <translation>停止生成</translation>
     </message>
     <message>
-        <location filename="../qml/chat/Composer.qml" line="701"/>
+        <location filename="../qml/chat/Composer.qml" line="760"/>
         <source>Send message</source>
         <translation>发送消息</translation>
     </message>
@@ -2002,37 +2068,37 @@
 <context>
     <name>EngineClient</name>
     <message>
-        <location filename="../src/backend/EngineClient.cpp" line="287"/>
+        <location filename="../src/backend/EngineClient.cpp" line="293"/>
         <source>Failed to start Python RPC engine (%1): %2</source>
         <translation>启动 Python RPC 引擎（%1）失败：%2</translation>
     </message>
     <message>
-        <location filename="../src/backend/EngineClient.cpp" line="341"/>
+        <location filename="../src/backend/EngineClient.cpp" line="347"/>
         <source>Engine process is not running</source>
         <translation>引擎进程未运行</translation>
     </message>
     <message>
-        <location filename="../src/backend/EngineClient.cpp" line="371"/>
+        <location filename="../src/backend/EngineClient.cpp" line="377"/>
         <source>RPC request &apos;%1&apos; timed out</source>
         <translation>RPC 请求“%1”超时</translation>
     </message>
     <message>
-        <location filename="../src/backend/EngineClient.cpp" line="474"/>
+        <location filename="../src/backend/EngineClient.cpp" line="480"/>
         <source>Engine process crashed (exit code %1)</source>
         <translation>引擎进程异常崩溃（退出码 %1）</translation>
     </message>
     <message>
-        <location filename="../src/backend/EngineClient.cpp" line="475"/>
+        <location filename="../src/backend/EngineClient.cpp" line="481"/>
         <source>Engine process exited unexpectedly (code %1)</source>
         <translation>引擎进程意外退出（退出码 %1）</translation>
     </message>
     <message>
-        <location filename="../src/backend/EngineClient.cpp" line="486"/>
+        <location filename="../src/backend/EngineClient.cpp" line="492"/>
         <source>Unknown process error</source>
         <translation>未知进程错误</translation>
     </message>
     <message>
-        <location filename="../src/backend/EngineClient.cpp" line="510"/>
+        <location filename="../src/backend/EngineClient.cpp" line="516"/>
         <source>Engine failed to stay running after %1 restart attempts.</source>
         <translation>引擎尝试重启 %1 次后仍无法稳定运行。</translation>
     </message>
@@ -2801,17 +2867,17 @@
         <translation>插件</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="611"/>
+        <location filename="../qml/Main.qml" line="617"/>
         <source>Select a firmware image in Probe &amp; Target to flash</source>
         <translation>请在「探针与目标」中选择要烧录的固件文件</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="622"/>
+        <location filename="../qml/Main.qml" line="628"/>
         <source>Flashing %1…</source>
         <translation>正在烧录 %1…</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="630"/>
+        <location filename="../qml/Main.qml" line="636"/>
         <source>Workspace ready!</source>
         <translation>工作区已就绪！</translation>
     </message>
@@ -4740,593 +4806,643 @@ Summary: %1</source>
 <context>
     <name>SettingsPage</name>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="66"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="351"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="72"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="357"/>
         <source>General</source>
         <translation>通用</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="67"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="386"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="73"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="392"/>
         <source>Appearance</source>
         <translation>外观</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="68"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="537"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="74"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="543"/>
         <source>Language</source>
         <translation>语言</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="69"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="75"/>
         <source>AI Model</source>
         <translation>AI 模型</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="71"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="77"/>
         <source>Hardware</source>
         <translation>硬件</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="72"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="78"/>
         <source>Safety Interlock</source>
         <translation>安全互锁</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="73"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="79"/>
         <source>Updates</source>
         <translation>更新</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="74"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="1300"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="80"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1349"/>
         <source>Privacy &amp; Diagnostics</source>
         <translation>隐私与诊断</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="75"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="1335"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="81"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1384"/>
         <source>License</source>
         <translation>许可证</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="76"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="82"/>
         <source>About</source>
         <translation>关于</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="147"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="153"/>
         <source>Select Embedded Firmware Project</source>
         <translation>选择嵌入式固件工程</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="150"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="156"/>
         <source>Project switched</source>
         <translation>已切换工程</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="156"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="1315"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="162"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1364"/>
         <source>Export Diagnostics Bundle</source>
         <translation>导出诊断包</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="158"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="164"/>
         <source>Zip archives (*.zip)</source>
         <translation>ZIP 压缩包 (*.zip)</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="161"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="167"/>
         <source>Diagnostics bundle exported</source>
         <translation>已导出诊断压缩包</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="202"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="208"/>
         <source>Settings</source>
         <translation>设置</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="354"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="360"/>
         <source>Active Embedded Project</source>
         <translation>当前嵌入式工程</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="355"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="361"/>
         <source>No project directory selected</source>
         <translation>未选择工程目录</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="363"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="369"/>
         <source>Browse...</source>
         <translation>浏览...</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="369"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="375"/>
         <source>Auto-Refresh Hardware Telemetry</source>
         <translation>自动刷新硬件遥测</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="370"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="376"/>
         <source>Poll probe, RTT/UART counts, and DWARF Live Watch on a background interval</source>
         <translation>按后台周期轮询探针状态、RTT/UART 计数与 DWARF 实时变量</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="309"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="315"/>
         <source>Search all settings (e.g. theme, thinking, plugins, key, baudrate, interlock, license)...</source>
         <translation>搜索全部设置（如主题、思考、插件、密钥、波特率、安全互锁、许可证）...</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="387"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="393"/>
         <source>Color scheme, reasoning visibility, and active workbench plugins</source>
         <translation>配色方案、推理过程显示与当前启用的工作台插件</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="390"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="396"/>
         <source>Color Theme</source>
         <translation>颜色主题</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="391"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="397"/>
         <source>Applies immediately across all panels, code blocks, and dialogs</source>
         <translation>立即应用到所有面板、代码块和对话框</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="400"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="548"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="406"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="554"/>
         <source>System</source>
         <translation>跟随系统</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="401"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="407"/>
         <source>Dark</source>
         <translation>深色</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="402"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="408"/>
         <source>Light</source>
         <translation>浅色</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="466"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="472"/>
         <source>Thinking Chain</source>
         <translation>思考链</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="467"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="473"/>
         <source>Show expandable model reasoning steps inline in assistant turns</source>
         <translation>在智能体回复中内联展示可折叠的模型推理步骤</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="484"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="490"/>
         <source>Enabled Plugins</source>
         <translation>已启用插件</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="494"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="500"/>
         <source>Choose which built-in plugins appear in the right-hand plugin bar</source>
         <translation>选择右侧插件栏中显示的内置插件</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="540"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="546"/>
         <source>Display Language</source>
         <translation>显示语言</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="541"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="547"/>
         <source>Switch interface text live between English and Simplified Chinese</source>
         <translation>在英文与简体中文之间实时切换界面语言</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="562"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="568"/>
         <source>AI Model &amp; Provider</source>
         <translation>AI 模型与服务商</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="771"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="777"/>
         <source>Model ID</source>
         <translation>模型 ID</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="751"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="757"/>
         <source>Custom Base URL (Optional)</source>
         <translation>自定义 Base URL（可选）</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="756"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="762"/>
         <source>Override endpoint for OpenAI-compatible proxies or local Ollama/vLLM</source>
         <translation>覆盖 OpenAI 兼容代理或本地 Ollama/vLLM 服务地址</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="866"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="872"/>
         <source>API Key</source>
         <translation>API 密钥</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="869"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="875"/>
         <source>Stored locally in OS keychain / 0600 config when &apos;Remember key&apos; is enabled</source>
         <translation>勾选“记住密钥”后，将加密存储在系统钥匙串或 0600 权限配置文件中</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="886"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="892"/>
         <source>Remember API key securely</source>
         <translation>安全记住 API 密钥</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="999"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1047"/>
         <source>Test Connection</source>
         <translation>测试连接</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1013"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1061"/>
         <source>Apply Model Settings</source>
         <translation>应用模型配置</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="58"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="64"/>
         <source>Model configuration applied</source>
         <translation>已应用模型配置</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="60"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="66"/>
         <source>Failed to apply model configuration</source>
         <translation>应用模型配置失败</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="70"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="76"/>
         <source>Account</source>
         <translation>账号</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="563"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="569"/>
         <source>Configure built-in providers or any third-party OpenAI / Anthropic / Gemini compatible API</source>
         <translation>配置内置厂商或任意第三方 OpenAI / Anthropic / Gemini 兼容 API</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="681"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="687"/>
         <source>Custom Third-Party API</source>
         <translation>自定义第三方 API</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="698"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="704"/>
         <source>Connect OneAPI, NewAPI, LiteLLM, SiliconFlow, Groq, Together, corporate gateways, or self-hosted endpoints</source>
         <translation>接入 OneAPI、NewAPI、LiteLLM、SiliconFlow、Groq、Together、企业网关或自建服务端点</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="721"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="727"/>
         <source>API Compatibility Protocol</source>
         <translation>API 兼容协议</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="722"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="728"/>
         <source>Select the wire protocol implemented by your third-party endpoint</source>
         <translation>选择第三方 API 端点遵循的接口协议格式</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="731"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="737"/>
         <source>OpenAI</source>
         <translation>OpenAI</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="732"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="738"/>
         <source>Responses</source>
         <translation>Responses</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="733"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="739"/>
         <source>Anthropic</source>
         <translation>Anthropic</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="734"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="740"/>
         <source>Gemini</source>
         <translation>Gemini</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="751"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="757"/>
         <source>API Base URL (Required)</source>
         <translation>API Base URL（必填）</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="753"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="759"/>
         <source>Resolved endpoint: %1</source>
         <translation>实际请求地址：%1</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="755"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="761"/>
         <source>Enter full gateway base URL, e.g. https://relay.example.com/v1</source>
         <translation>输入完整网关地址，例如 https://relay.example.com/v1</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="772"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="778"/>
         <source>Leave blank to use provider default, or fetch available models from the endpoint</source>
         <translation>留空则使用默认预设，或点击右侧拉取端点可用模型</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="795"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="801"/>
         <source>Fetch</source>
         <translation>拉取模型</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="796"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="802"/>
         <source>Query /models from configured endpoint</source>
         <translation>向已配置的端点查询 /models 列表</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="799"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="1002"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="1016"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="805"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1050"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1064"/>
         <source>Please enter an http(s):// Base URL for Custom API</source>
         <translation>请输入以 http:// 或 https:// 开头的自定义 API Base URL</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="868"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="874"/>
         <source>Optional for keyless local relays; stored in 0600 config when &apos;Remember key&apos; is enabled</source>
         <translation>无鉴权内网/本地中转可留空；勾选“记住密钥”时以 0600 权限本地保存</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="880"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="886"/>
         <source>sk-... (optional)</source>
         <translation>sk-...（无鉴权可留空）</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="899"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="905"/>
         <source>Custom HTTP Headers (Optional)</source>
         <translation>自定义 HTTP 请求头（可选）</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="900"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="906"/>
         <source>One &apos;Key: Value&apos; per line or JSON object (saved only in 0600 config when remembered)</source>
         <translation>每行一条 “Key: Value” 或 JSON 对象（仅在勾选记住配置时以 0600 权限保存）</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1030"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="948"/>
+        <source>Reasoning Effort</source>
+        <translation>思考强度</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="949"/>
+        <source>Adjust model thinking depth across OpenAI, Anthropic, Gemini, and reasoning gateways (Auto keeps upstream default)</source>
+        <translation>调整 OpenAI、Anthropic、Gemini 及推理网关的思考深度（“自动”保持上游默认行为）</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="958"/>
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="959"/>
+        <source>Off</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="960"/>
+        <source>Low</source>
+        <translation>低</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="961"/>
+        <source>Med</source>
+        <translation>中</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="962"/>
+        <source>High</source>
+        <translation>高</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="974"/>
+        <source>Thinking Token Budget</source>
+        <translation>思考 Token 预算</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="975"/>
+        <source>Optional explicit token budget for Anthropic / Gemini (0 uses effort preset)</source>
+        <translation>Anthropic / Gemini 可选显式思考 Token 上限（0 表示按强度预设）</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="982"/>
+        <source>0 = effort preset</source>
+        <translation>0 = 按强度预设</translation>
+    </message>
+    <message>
+        <location filename="../qml/pages/SettingsPage.qml" line="1079"/>
         <source>Workspace Account</source>
         <translation>工作区账号</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1031"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1080"/>
         <source>Manage team or cloud gateway sign-in and synchronized AI credentials</source>
         <translation>管理团队或云端网关账号登录状态与同步的 AI 访问凭证</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1066"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1115"/>
         <source>Not signed in</source>
         <translation>未登录</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1078"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1127"/>
         <source>Active</source>
         <translation>已登录</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1078"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1127"/>
         <source>Signed Out</source>
         <translation>未登录</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1086"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1135"/>
         <source>Authenticated via account gateway; access credential is protected with 0600 local permissions.</source>
         <translation>已通过账号网关鉴权；访问凭证以 0600 本地权限受保护存储。</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1087"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1136"/>
         <source>Sign in with your workspace account to auto-configure gateway URL and AI access.</source>
         <translation>使用工作区账号登录，自动配置网关地址与 AI 模型访问能力。</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1099"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1148"/>
         <source>Account Email</source>
         <translation>账号邮箱</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1105"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1154"/>
         <source>Gateway URL</source>
         <translation>网关地址</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1111"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1160"/>
         <source>AI Connection State</source>
         <translation>AI 接入状态</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1114"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1163"/>
         <source>Standby (Not connected)</source>
         <translation>待命（未接入模型）</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1124"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1173"/>
         <source>Switch Account</source>
         <translation>切换账号</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1124"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1173"/>
         <source>Sign In with Account</source>
         <translation>使用账号登录</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1131"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1180"/>
         <source>Configure API Key</source>
         <translation>配置 API 密钥</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1145"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1194"/>
         <source>Sign Out</source>
         <translation>退出登录</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1148"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1197"/>
         <source>Signed out from account</source>
         <translation>已退出当前账号</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1159"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1208"/>
         <source>Hardware Defaults</source>
         <translation>硬件默认配置</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1162"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1211"/>
         <source>Default Probe Backend</source>
         <translation>默认探针后端</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1163"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1212"/>
         <source>Preferred hardware debug probe driver when connecting</source>
         <translation>连接目标芯片时优先使用的调试探针驱动</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1175"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1224"/>
         <source>Default UART Baudrate</source>
         <translation>默认 UART 波特率</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1176"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1225"/>
         <source>Serial baudrate used when starting UART capture</source>
         <translation>启动串口采集时使用的默认波特率</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1193"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1242"/>
         <source>Hardware Safety Interlock</source>
         <translation>硬件安全互锁</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1194"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1243"/>
         <source>Host-enforced HITL approval gates that cannot be bypassed by the LLM</source>
         <translation>由宿主强制执行的 HITL 审批门，大模型无法绕过</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1203"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1252"/>
         <source>Interactive</source>
         <translation>交互确认</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1203"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1252"/>
         <source>Prompt before workspace writes, shell commands, probe changes, and dangerous hardware writes.</source>
         <translation>在写入工程文件、执行 Shell、操作探针及高危硬件写入前均弹窗确认。</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1204"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1253"/>
         <source>Auto-Safe</source>
         <translation>安全自动</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1204"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1253"/>
         <source>Auto-allow safe reads and builds; still requires HITL approval for hardware_danger operations.</source>
         <translation>自动放行安全只读与编译；高危硬件操作（hardware_danger）仍需人工审批。</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1205"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1254"/>
         <source>Read-Only</source>
         <translation>只读模式</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1205"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1254"/>
         <source>Allow inspection only (SVD, RAM watch, logs). Blocks all writes, flashes, and resets.</source>
         <translation>仅允许只读检查（SVD、RAM 监视、日志），拦截所有写入、烧录与复位。</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1262"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1311"/>
         <source>Software Updates</source>
         <translation>软件更新</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1265"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1314"/>
         <source>Check for Updates Automatically</source>
         <translation>自动检查更新</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1266"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1315"/>
         <source>Verify signed releases over HTTPS at startup</source>
         <translation>启动时通过 HTTPS 检查已签名发布版本</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1277"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1326"/>
         <source>Current Version: %1</source>
         <translation>当前版本：%1</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1278"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1327"/>
         <source>Update %1 is available</source>
         <translation>有可用更新 %1</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1278"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1327"/>
         <source>You are on the latest release</source>
         <translation>当前已是最新版本</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1286"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1335"/>
         <source>Check for Updates</source>
         <translation>检查更新</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1303"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1352"/>
         <source>Anonymous Crash &amp; Usage Telemetry</source>
         <translation>匿名崩溃与使用遥测</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1304"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1353"/>
         <source>Off by default. API keys, source code, and firmware binaries are never collected.</source>
         <translation>默认关闭。绝不会收集 API 密钥、源码或固件二进制文件。</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1316"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1365"/>
         <source>Package sanitized logs, environment info, and crash dumps into a .zip archive</source>
         <translation>将脱敏日志、环境信息与崩溃转储打包为 .zip 压缩包</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1324"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1373"/>
         <source>Export ZIP...</source>
         <translation>导出 ZIP...</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1338"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1387"/>
         <source>License Status</source>
         <translation>许可证状态</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1340"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1389"/>
         <source>Licensed to %1 (%2)</source>
         <translation>已授权给 %1（%2）</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1341"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1390"/>
         <source>Trial: %1 days remaining</source>
         <translation>试用期：剩余 %1 天</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1138"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="1348"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1187"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1397"/>
         <source>Manage License</source>
         <translation>管理许可证</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1359"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1408"/>
         <source>About MCU Harness Studio</source>
         <translation>关于 MCU Harness Studio</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1361"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1410"/>
         <source>Studio Version</source>
         <translation>Studio 版本</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1362"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1411"/>
         <source>Engine Version</source>
         <translation>引擎版本</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1363"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1412"/>
         <source>Git Commit</source>
         <translation>Git 提交</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="1371"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1420"/>
         <source>View Third-Party Licenses &amp; Credits</source>
         <translation>查看第三方许可证与致谢</translation>
     </message>
     <message>
-        <location filename="../qml/pages/SettingsPage.qml" line="859"/>
-        <location filename="../qml/pages/SettingsPage.qml" line="985"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="865"/>
+        <location filename="../qml/pages/SettingsPage.qml" line="1033"/>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
@@ -6465,380 +6581,380 @@ Summary: %1</source>
 <context>
     <name>WorkbenchController</name>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="851"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="869"/>
         <source>Backend engine is not running.</source>
         <translation>后端引擎未运行。</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="915"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="933"/>
         <source>RTOS Tasks &amp; Stacks</source>
         <translation>RTOS 任务与栈</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="915"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="933"/>
         <source>Live RTOS task states &amp; stack watermarks</source>
         <translation>实时 RTOS 任务状态与栈高水位</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="916"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="934"/>
         <source>RTT Recent Logs</source>
         <translation>RTT 最近日志</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="916"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="934"/>
         <source>Attach latest 40 RTT lines</source>
         <translation>附加最新 40 行 RTT 日志</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="917"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="935"/>
         <source>UART Recent Logs</source>
         <translation>UART 最近日志</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="917"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="935"/>
         <source>Attach latest 40 UART lines</source>
         <translation>附加最新 40 行 UART 日志</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="918"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="936"/>
         <source>SCB Fault Registers</source>
         <translation>SCB 故障寄存器</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="918"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="936"/>
         <source>Attach Cortex-M ICSR/CFSR/HFSR registers</source>
         <translation>附加 Cortex-M ICSR/CFSR/HFSR 寄存器</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="988"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1000"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1006"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1018"/>
         <source>Reverted %1</source>
         <translation>已回滚 %1</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1002"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1020"/>
         <source>Failed to revert %1</source>
         <translation>回滚 %1 失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1012"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1021"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1030"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1039"/>
         <source>Reverted %1 modified file(s)</source>
         <translation>已回滚 %1 个修改文件</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1023"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1041"/>
         <source>Failed to revert changes</source>
         <translation>回滚修改失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1031"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1049"/>
         <source>Context compacted (demo preview: %1 items)</source>
         <translation>上下文已压缩（演示预览：%1 条）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1037"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1055"/>
         <source>Failed to compact conversation</source>
         <translation>压缩对话失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1046"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1064"/>
         <source>Conversation context compacted (%1 -&gt; %2 messages)</source>
         <translation>对话上下文已压缩（%1 -&gt; %2 条消息）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1047"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1065"/>
         <source>Conversation is already compact (%1 messages)</source>
         <translation>对话已处于精简状态（%1 条消息）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1492"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1510"/>
         <source>Wrote %1 = %2 (demo)</source>
         <translation>已写入 %1 = %2（演示）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1523"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1541"/>
         <source>Updated %1 = %2</source>
         <translation>已更新 %1 = %2</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1532"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1550"/>
         <source>Failed to write %1</source>
         <translation>写入 %1 失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1751"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1852"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1769"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1870"/>
         <source>firmware</source>
         <translation>固件</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1755"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1773"/>
         <source>Flashed %1 (%2 KB in %3s)</source>
         <translation>已成功烧录 %1（%2 KB，耗时 %3s）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1776"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1794"/>
         <source>Firmware flash failed</source>
         <translation>固件烧录失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1853"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1871"/>
         <source>Built &amp; flashed %1 (%2s)</source>
         <translation>已编译并烧录 %1（%2s）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1857"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1875"/>
         <source>Build succeeded in %1s (%2 warnings)</source>
         <translation>编译成功，耗时 %1s（%2 条警告）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1865"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1883"/>
         <source>Build failed (%1 errors, %2 warnings)</source>
         <translation>编译失败（%1 个错误，%2 条警告）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1898"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1916"/>
         <source>Build request failed</source>
         <translation>编译请求失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2085"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2089"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2103"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2107"/>
         <source>Crash diagnosis completed</source>
         <translation>死机剖析已完成</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2092"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2110"/>
         <source>Crash diagnosis failed</source>
         <translation>死机剖析失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2124"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2142"/>
         <source>Failed to load SVD</source>
         <translation>加载 SVD 失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2171"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2189"/>
         <source>Failed to read %1</source>
         <translation>读取 %1 寄存器失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2226"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2244"/>
         <source>Checked %1</source>
         <translation>已完成 %1 体检</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2228"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2246"/>
         <source>Peripheral doctor failed</source>
         <translation>外设体检失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2267"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2285"/>
         <source>Cycle measurement updated (demo)</source>
         <translation>周期测算已更新（演示）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2302"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2320"/>
         <source>DWT cycle measurement complete</source>
         <translation>DWT 周期主频测算完成</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2304"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2322"/>
         <source>DWT cycle measurement failed</source>
         <translation>DWT 周期测算失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2319"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2337"/>
         <source>PC hotspot profiling complete (demo)</source>
         <translation>PC 热点采集完成（演示）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2351"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2369"/>
         <source>PC hotspot sampling complete</source>
         <translation>PC 热点采样完成</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2353"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2371"/>
         <source>PC sampling failed</source>
         <translation>PC 采样失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2391"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2409"/>
         <source>Watchpoint set on %1 (demo)</source>
         <translation>已在 %1 设置观察点（演示）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2414"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2432"/>
         <source>Watchpoint slot #%1 armed on %2</source>
         <translation>观察点槽位 #%1 已挂载至 %2</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2418"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2436"/>
         <source>Failed to set watchpoint</source>
         <translation>设置观察点失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2428"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2446"/>
         <source>Cleared DWT watchpoint(s) (demo)</source>
         <translation>已清除 DWT 观察点（演示）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2447"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2465"/>
         <source>Cleared hardware watchpoints</source>
         <translation>已清除硬件观察点</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2451"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2469"/>
         <source>Failed to clear watchpoints</source>
         <translation>清除观察点失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2467"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2485"/>
         <source>CSV waveform analyzed (demo)</source>
         <translation>CSV 波形解析完成（演示）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2489"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2507"/>
         <source>Digital CSV analysis complete</source>
         <translation>数字 CSV 波形解析完成</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2491"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2509"/>
         <source>CSV waveform analysis failed</source>
         <translation>CSV 波形解析失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2517"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2535"/>
         <source>Protocol decode complete (demo)</source>
         <translation>协议解码完成（演示）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2548"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2566"/>
         <source>Decoded %1 protocol annotation(s)</source>
         <translation>已解码 %1 条协议帧注释</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2550"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2568"/>
         <source>sigrok decode failed</source>
         <translation>sigrok 协议解码失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2594"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2612"/>
         <source>HIL suite finished (demo)</source>
         <translation>HIL 套件执行完毕（演示）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2621"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2639"/>
         <source>HIL %1: %2/%3 passed</source>
         <translation>HIL %1：%2/%3 用例通过</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2623"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2641"/>
         <source>HIL execution failed</source>
         <translation>HIL 执行失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2815"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2854"/>
         <source>Failed to apply model configuration</source>
         <translation>应用模型配置失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2838"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2916"/>
         <source>Please enter a valid account email.</source>
         <translation>请输入有效的账号邮箱地址。</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2845"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2923"/>
         <source>Please enter a valid http(s):// account gateway URL.</source>
         <translation>请输入以 http:// 或 https:// 开头的账号网关地址。</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2849"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2927"/>
         <source>Please enter your account access token.</source>
         <translation>请输入账号访问令牌或凭证。</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2880"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2958"/>
         <source>Signed out; connect an API key or sign in to continue.</source>
         <translation>已退出登录；接入 API 密钥或重新登录即可继续使用 AI。</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2896"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2951"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2974"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="3029"/>
         <source>Engine is offline.</source>
         <translation>引擎已离线。</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2932"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="3010"/>
         <source>Connected (%1 ms)</source>
         <translation>已连通（%1 ms）</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2935"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="3013"/>
         <source>Connection failed</source>
         <translation>连接测试失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2984"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="3062"/>
         <source>Failed to fetch models</source>
         <translation>拉取模型列表失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2997"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="3075"/>
         <source>No models returned by endpoint</source>
         <translation>端点未返回可用模型</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1496"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1552"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1706"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1796"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2053"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2141"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2190"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2271"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2323"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2395"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2432"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2471"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2521"/>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="2598"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1514"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1570"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1724"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1814"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2071"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2159"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2208"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2289"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2341"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2413"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2450"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2489"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2539"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="2616"/>
         <source>Backend engine is offline.</source>
         <translation>后端引擎已离线。</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="847"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="865"/>
         <source>[Attached image(s)]</source>
         <translation>[已附带图片]</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1584"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1602"/>
         <source>Connected to %1 via %2</source>
         <translation>已通过 %2 连接 %1</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1586"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1604"/>
         <source>Probe connect failed</source>
         <translation>连接调试探针失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1618"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1636"/>
         <source>Probe disconnected</source>
         <translation>探针已断开</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1636"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1654"/>
         <source>Probe halt failed</source>
         <translation>暂停内核失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1658"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1676"/>
         <source>Probe resume failed</source>
         <translation>恢复运行失败</translation>
     </message>
     <message>
-        <location filename="../src/controllers/WorkbenchController.cpp" line="1681"/>
+        <location filename="../src/controllers/WorkbenchController.cpp" line="1699"/>
         <source>Probe reset failed</source>
         <translation>复位目标失败</translation>
     </message>
