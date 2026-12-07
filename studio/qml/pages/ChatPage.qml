@@ -16,6 +16,7 @@ Item {
 
     property bool stickToBottom: true
     property string viewMode: "chat" // "chat" | "stacks" | "tasks" | "flow"
+    readonly property alias changesDrawer: changesDrawerDlg
 
     readonly property var targetObj: Workbench.target || ({})
     readonly property var probeObj: Workbench.probe || ({})
@@ -295,6 +296,7 @@ Item {
                             required property bool expanded
                             required property bool groupStart
                             required property bool groupEnd
+                            required property var attachments
 
                             readonly property bool isAssistantBlock: kind !== "user" && kind !== "notice"
                             readonly property int topPad: {
@@ -331,6 +333,7 @@ Item {
                                 height: implicitHeight
                                 text: msgDelegate.text
                                 timestamp: msgDelegate.timestamp
+                                attachments: msgDelegate.attachments
                             }
 
                             ThinkingBlock {
@@ -517,19 +520,66 @@ Item {
                 width: Math.min(parent.width - Theme.s6 * 2, Theme.chatMaxWidth)
                 spacing: Theme.s2
 
-                ActivityPill {
-                    id: activityPill
+                RowLayout {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.maximumWidth: bottomDock.width
-                    onReviewApprovalRequested: root.openApprovalRequested()
+                    spacing: Theme.s2
+
+                    ActivityPill {
+                        id: activityPill
+                        onReviewApprovalRequested: root.openApprovalRequested()
+                    }
+
+                    Rectangle {
+                        id: changesPill
+                        visible: (Workbench.workspaceChangesCount || 0) > 0
+                        implicitWidth: changesRow.implicitWidth + Theme.s3 * 2
+                        implicitHeight: 30
+                        radius: Theme.radiusPill
+                        color: changesHover.hovered ? Theme.bgHover : Theme.bgSurface
+                        border.color: changesHover.hovered ? Theme.accent : Theme.alpha(Theme.accent, 0.45)
+                        border.width: 1
+
+                        HoverHandler {
+                            id: changesHover
+                            cursorShape: Qt.PointingHandCursor
+                        }
+                        TapHandler {
+                            onTapped: changesDrawerDlg.open()
+                        }
+
+                        RowLayout {
+                            id: changesRow
+                            anchors.centerIn: parent
+                            spacing: Theme.s1 + 2
+
+                            Icon {
+                                name: Icons.fileDiff
+                                size: 13
+                                color: Theme.accent
+                            }
+                            Text {
+                                text: qsTr("%1 file(s) modified · Review Diff").arg(Workbench.workspaceChangesCount || 0)
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXs
+                                font.weight: Theme.weightMedium
+                                color: Theme.textPrimary
+                            }
+                            Icon {
+                                name: Icons.chevronRight
+                                size: 12
+                                color: Theme.textMuted
+                            }
+                        }
+                    }
                 }
 
                 Composer {
                     id: composer
                     Layout.fillWidth: true
-                    onSendRequested: function(promptText) {
+                    onSendRequested: function(promptText, attachments) {
                         root.stickToBottom = true
-                        Workbench.sendMessage(promptText)
+                        Workbench.sendMessage(promptText, attachments)
                     }
                     onOpenSettingsRequested: function(section) {
                         root.openSettingsRequested(section)
@@ -540,5 +590,9 @@ Item {
                 }
             }
         }
+    }
+
+    ChangesDrawer {
+        id: changesDrawerDlg
     }
 }

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import McuStudio
 import "../components"
@@ -8,11 +9,14 @@ import "../components"
 Item {
     id: root
 
-    signal sendRequested(string text)
+    signal sendRequested(string text, var attachments)
     signal openSettingsRequested(string section)
     signal openAiConnectRequested(string tab)
 
     property alias text: inputArea.text
+    property var pendingAttachments: []
+    property string _mentionQuery: ""
+    property int _mentionStartPos: -1
     readonly property bool needsAiSetup: Workbench.engineStatus === "ready" && !Workbench.llmConfigured
 
     function focusInput() {
@@ -23,17 +27,99 @@ Item {
         var c = String(cmd || "").trim()
         if (c.length === 0) return
         skillPicker.close()
+        mentionPopup.close()
         inputArea.text = c + " "
         inputArea.cursorPosition = inputArea.text.length
         inputArea.forceActiveFocus()
     }
 
+    function addAttachmentObj(att) {
+        if (!att || !att.ok) return false
+        var list = root.pendingAttachments ? root.pendingAttachments.slice() : []
+        if (list.length >= 4) return false
+        list.push(att)
+        root.pendingAttachments = list
+        return true
+    }
+
+    function removeAttachmentAt(idx) {
+        var list = root.pendingAttachments ? root.pendingAttachments.slice() : []
+        if (idx < 0 || idx >= list.length) return
+        list.splice(idx, 1)
+        root.pendingAttachments = list
+    }
+
+    function detectAtMentionToken() {
+        var txt = inputArea.text || ""
+        var pos = inputArea.cursorPosition
+        if (pos < 0 || pos > txt.length) pos = txt.length
+        var before = txt.slice(0, pos)
+        var atIdx = before.lastIndexOf("@")
+        if (atIdx < 0) {
+            return null
+        }
+        if (atIdx > 0) {
+            var chPrev = before.charAt(atIdx - 1)
+            if (!/\s/.test(chPrev)) return null
+        }
+        var frag = before.slice(atIdx + 1)
+        if (/[\s\n]/.test(frag)) {
+            return null
+        }
+        return { start: atIdx, end: pos, query: frag }
+    }
+
+    function insertMentionToken(token) {
+        var tok = String(token || "").trim()
+        if (tok.length === 0) return
+        mentionPopup.close()
+        Workbench.clearContextSuggestions()
+        var txt = inputArea.text || ""
+        var hit = detectAtMentionToken()
+        if (hit) {
+            var before = txt.slice(0, hit.start)
+            var after = txt.slice(hit.end)
+            var insertStr = tok + (after.length > 0 && after.charAt(0) === " " ? "" : " ")
+            inputArea.text = before + insertStr + after
+            inputArea.cursorPosition = (before + insertStr).length
+        } else {
+            var prefix = (txt.length > 0 && !/\s$/.test(txt)) ? (txt + " ") : txt
+            inputArea.text = prefix + tok + " "
+            inputArea.cursorPosition = inputArea.text.length
+        }
+        inputArea.forceActiveFocus()
+    }
+
+    function openAtTrigger() {
+        skillPicker.close()
+        var txt = inputArea.text || ""
+        var pos = inputArea.cursorPosition
+        if (pos < 0 || pos > txt.length) pos = txt.length
+        var hit = detectAtMentionToken()
+        if (!hit) {
+            var before = txt.slice(0, pos)
+            var after = txt.slice(pos)
+            var needSpace = before.length > 0 && !/\s$/.test(before)
+            var ins = (needSpace ? " @" : "@")
+            inputArea.text = before + ins + after
+            inputArea.cursorPosition = (before + ins).length
+        }
+        root._mentionQuery = ""
+        Workbench.requestContextSuggestions("")
+        mentionPopup.open()
+        inputArea.forceActiveFocus()
+    }
+
     function sendCurrent() {
         var trimmed = inputArea.text.trim()
-        if (trimmed.length === 0 || Workbench.turnRunning) return
+        var atts = root.pendingAttachments ? root.pendingAttachments.slice() : []
+        if ((trimmed.length === 0 && atts.length === 0) || Workbench.turnRunning) return
         skillPicker.close()
-        root.sendRequested(trimmed)
+        mentionPopup.close()
+        Workbench.clearContextSuggestions()
+        root.sendRequested(trimmed, atts)
         inputArea.text = ""
+        root.pendingAttachments = []
     }
 
     function cycleInterlockMode() {
@@ -64,9 +150,40 @@ Item {
         return qsTr("Interactive")
     }
 
-    readonly property bool canSend: !Workbench.turnRunning && inputArea.text.trim().length > 0
+    readonly property bool canSend: !Workbench.turnRunning &&
+        (inputArea.text.trim().length > 0 || (root.pendingAttachments && root.pendingAttachments.length > 0))
+    readonly property bool canCompact: Workbench.messagesModel && Workbench.messagesModel.count >= 6 && !Workbench.turnRunning
 
     implicitHeight: cardCol.implicitHeight + Theme.s3 * 2 + 2
+
+    Timer {
+        id: mentionDebounce
+        interval: 120
+        repeat: false
+        onTriggered: {
+            Workbench.requestContextSuggestions(root._mentionQuery)
+            if (!mentionPopup.opened) {
+                mentionPopup.open()
+            }
+        }
+    }
+
+    FileDialog {
+        id: imageFileDlg
+        title: qsTr("Attach Image or Schematic")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)")]
+        onAccepted: {
+            var files = imageFileDlg.selectedFiles || []
+            for (var i = 0; i < files.length; ++i) {
+                var img = Utils.readImageFile(files[i])
+                if (img && img.ok) {
+                    root.addAttachmentObj(img)
+                }
+            }
+            inputArea.forceActiveFocus()
+        }
+    }
 
     SkillPicker {
         id: skillPicker
@@ -79,12 +196,24 @@ Item {
         }
     }
 
+    ContextMentionPopup {
+        id: mentionPopup
+        x: outerCard.x
+        y: outerCard.y - height - Theme.s2
+        width: Math.min(560, outerCard.width)
+        onMentionSelected: function(tok) {
+            root.insertMentionToken(tok)
+        }
+    }
+
     // Outer card: 1px crisp structural hairline normally, Rhine International Orange focus ring
     Rectangle {
         id: outerCard
         anchors.fill: parent
         radius: Theme.composerRadius
-        color: inputArea.activeFocus ? Theme.accent : (cardHover.hovered ? Theme.borderStrong : Theme.border)
+        color: imgDropArea.containsDrag
+            ? Theme.accent
+            : (inputArea.activeFocus ? Theme.accent : (cardHover.hovered ? Theme.borderStrong : Theme.border))
 
         Behavior on color {
             ColorAnimation { duration: Theme.animationsEnabled ? Theme.animFast : 0 }
@@ -92,6 +221,24 @@ Item {
 
         HoverHandler {
             id: cardHover
+        }
+
+        DropArea {
+            id: imgDropArea
+            anchors.fill: parent
+            onEntered: function(drag) {
+                drag.accepted = drag.hasUrls
+            }
+            onDropped: function(drop) {
+                if (!drop.hasUrls) return
+                var urls = drop.urls || []
+                for (var i = 0; i < urls.length; ++i) {
+                    var img = Utils.readImageFile(urls[i])
+                    if (img && img.ok) {
+                        root.addAttachmentObj(img)
+                    }
+                }
+            }
         }
 
         Rectangle {
@@ -109,6 +256,81 @@ Item {
                 anchors.margins: Theme.s3
                 spacing: Theme.s2
 
+                // Pending multimodal image attachments strip (hidden unless images attached)
+                Flow {
+                    id: attachmentsFlow
+                    visible: root.pendingAttachments && root.pendingAttachments.length > 0
+                    Layout.fillWidth: true
+                    spacing: Theme.s2
+
+                    Repeater {
+                        model: root.pendingAttachments
+                        delegate: Rectangle {
+                            id: attChip
+                            required property int index
+                            required property var modelData
+
+                            height: 44
+                            width: chipRow.implicitWidth + Theme.s2 * 2
+                            radius: Theme.radiusMd
+                            color: Theme.bgElevated
+                            border.color: Theme.border
+                            border.width: 1
+
+                            RowLayout {
+                                id: chipRow
+                                anchors.centerIn: parent
+                                spacing: Theme.s2
+
+                                Rectangle {
+                                    width: 32
+                                    height: 32
+                                    radius: Theme.radiusSm
+                                    clip: true
+                                    color: Theme.bgCanvas
+                                    border.color: Theme.borderSubtle
+                                    border.width: 1
+
+                                    Image {
+                                        anchors.fill: parent
+                                        source: String(attChip.modelData.preview_url || "")
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    spacing: 1
+                                    Text {
+                                        Layout.maximumWidth: 130
+                                        text: String(attChip.modelData.name || "image.png")
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: Theme.textXs
+                                        font.weight: Theme.weightMedium
+                                        color: Theme.textPrimary
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Text {
+                                        text: Utils.formatBytes(attChip.modelData.size_bytes || 0)
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                        color: Theme.textMuted
+                                    }
+                                }
+
+                                IconButton {
+                                    buttonSize: 20
+                                    iconSize: 11
+                                    iconName: Icons.close
+                                    iconColor: Theme.textMuted
+                                    tooltipText: qsTr("Remove attachment")
+                                    onClicked: root.removeAttachmentAt(attChip.index)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 ScrollView {
                     id: inputScroll
                     Layout.fillWidth: true
@@ -122,7 +344,7 @@ Item {
                         width: inputScroll.availableWidth
                         placeholderText: root.needsAiSetup
                             ? qsTr("Connect an API or sign in to chat with Agent (/status and /help work offline)…")
-                            : qsTr("Ask a question or type / for skills (Enter to send, Shift+Enter for newline)…")
+                            : qsTr("Ask a question, type / for skills, @ for context, or paste an image (Ctrl+V)…")
                         placeholderTextColor: Theme.textMuted
                         color: Theme.textPrimary
                         font.family: Theme.fontSans
@@ -137,15 +359,61 @@ Item {
                         onTextChanged: {
                             var t = inputArea.text
                             if (t.indexOf("/") === 0 && t.indexOf(" ") === -1 && t.indexOf("\n") === -1 && inputArea.activeFocus) {
+                                mentionPopup.close()
                                 if (!skillPicker.opened) {
                                     skillPicker.open()
                                 }
+                                return
                             } else if (skillPicker.opened && t.indexOf("/") !== 0) {
                                 skillPicker.close()
+                            }
+
+                            var hit = root.detectAtMentionToken()
+                            if (hit && inputArea.activeFocus) {
+                                root._mentionQuery = hit.query
+                                root._mentionStartPos = hit.start
+                                mentionDebounce.restart()
+                            } else if (mentionPopup.opened) {
+                                mentionDebounce.stop()
+                                mentionPopup.close()
                             }
                         }
 
                         Keys.onPressed: function(event) {
+                            if (event.matches(StandardKey.Paste)) {
+                                var clipImg = Utils.readClipboardImage()
+                                if (clipImg && clipImg.ok) {
+                                    root.addAttachmentObj(clipImg)
+                                    event.accepted = true
+                                    return
+                                }
+                            }
+
+                            if (mentionPopup.opened) {
+                                if (event.key === Qt.Key_Up) {
+                                    event.accepted = true
+                                    mentionPopup.moveUp()
+                                    return
+                                }
+                                if (event.key === Qt.Key_Down) {
+                                    event.accepted = true
+                                    mentionPopup.moveDown()
+                                    return
+                                }
+                                if (event.key === Qt.Key_Escape) {
+                                    event.accepted = true
+                                    mentionPopup.close()
+                                    return
+                                }
+                                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab)
+                                        && !(event.modifiers & Qt.ShiftModifier)) {
+                                    if (mentionPopup.acceptCurrent()) {
+                                        event.accepted = true
+                                        return
+                                    }
+                                }
+                            }
+
                             if (skillPicker.opened) {
                                 if (event.key === Qt.Key_Up) {
                                     event.accepted = true
@@ -182,7 +450,7 @@ Item {
                 // Quiet borderless bottom toolbar
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.s3
+                    spacing: Theme.s2
 
                     // Skills trigger
                     Rectangle {
@@ -223,6 +491,45 @@ Item {
                         }
                     }
 
+                    // @ Context mention trigger
+                    IconButton {
+                        buttonSize: 26
+                        iconSize: 14
+                        iconName: Icons.atSign
+                        active: mentionPopup.opened
+                        iconColor: mentionPopup.opened ? Theme.accent : Theme.textMuted
+                        tooltipText: qsTr("Mention file, symbol, RTOS, RTT, or Fault (@)")
+                        onClicked: {
+                            if (mentionPopup.opened) {
+                                mentionPopup.close()
+                            } else {
+                                root.openAtTrigger()
+                            }
+                        }
+                    }
+
+                    // Attach image / schematic button
+                    IconButton {
+                        buttonSize: 26
+                        iconSize: 14
+                        iconName: Icons.paperclip
+                        active: root.pendingAttachments && root.pendingAttachments.length > 0
+                        iconColor: (root.pendingAttachments && root.pendingAttachments.length > 0) ? Theme.accent : Theme.textMuted
+                        tooltipText: qsTr("Attach image or schematic (or Ctrl+V paste)")
+                        onClicked: imageFileDlg.open()
+                    }
+
+                    // Compact context button (appears subtly when conversation grows >= 6 items)
+                    IconButton {
+                        visible: root.canCompact
+                        buttonSize: 26
+                        iconSize: 14
+                        iconName: Icons.minimize2
+                        iconColor: Theme.textMuted
+                        tooltipText: qsTr("Compact conversation context (/compact)")
+                        onClicked: Workbench.compactConversation()
+                    }
+
                     // Model / Connect AI borderless link
                     Rectangle {
                         implicitWidth: Math.min(260, modelRow.implicitWidth + Theme.s2 * 2)
@@ -252,7 +559,7 @@ Item {
                                 color: Theme.textMuted
                             }
                             Text {
-                                Layout.maximumWidth: 220
+                                Layout.maximumWidth: 200
                                 text: root.needsAiSetup
                                     ? qsTr("Connect AI")
                                     : ((Workbench.provider || "mock") + " · " + (Workbench.model || "mock-model"))
