@@ -26,6 +26,7 @@ class LogEntry:
     seq: int
     timestamp: float
     text: str
+    raw_hex: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -69,6 +70,8 @@ class RingLogBuffer:
         self._entries: deque[LogEntry] = deque(maxlen=max_lines)
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._partial = ""
+        self._partial_raw = bytearray()
+        self._pending_crlf_raw = False
         self._next_seq = 1
 
     def feed_bytes(self, data: bytes, *, timestamp: float | None = None) -> int:
@@ -76,8 +79,9 @@ class RingLogBuffer:
         if not data:
             return 0
         with self._lock:
+            raw_lines = self._split_raw_lines_locked(data)
             text = self._decoder.decode(data, final=False)
-            return self._append_text_locked(text, timestamp=timestamp)
+            return self._append_text_locked(text, timestamp=timestamp, raw_lines=raw_lines)
 
     def feed_text(self, text: str, *, timestamp: float | None = None) -> int:
         """直接写入字符串。"""
@@ -86,7 +90,31 @@ class RingLogBuffer:
         with self._lock:
             return self._append_text_locked(text, timestamp=timestamp)
 
-    def _append_text_locked(self, text: str, *, timestamp: float | None) -> int:
+    def _split_raw_lines_locked(self, data: bytes) -> list[str]:
+        out: list[str] = []
+        for b in data:
+            if b == 0x0D:  # '\r'
+                out.append(" ".join(f"{x:02X}" for x in self._partial_raw))
+                self._partial_raw.clear()
+                self._pending_crlf_raw = True
+            elif b == 0x0A:  # '\n'
+                if self._pending_crlf_raw:
+                    self._pending_crlf_raw = False
+                else:
+                    out.append(" ".join(f"{x:02X}" for x in self._partial_raw))
+                    self._partial_raw.clear()
+            else:
+                self._pending_crlf_raw = False
+                self._partial_raw.append(b)
+        return out
+
+    def _append_text_locked(
+        self,
+        text: str,
+        *,
+        timestamp: float | None,
+        raw_lines: list[str] | None = None,
+    ) -> int:
         if self.strip_ansi:
             text = _RE_ANSI.sub("", text)
         # 统一 CRLF / 单独 CR 为 \n 方便按行切片
@@ -97,8 +125,9 @@ class RingLogBuffer:
 
         ts = timestamp if timestamp is not None else time.time()
         added = 0
-        for line in parts:
-            self._entries.append(LogEntry(seq=self._next_seq, timestamp=ts, text=line))
+        for idx, line in enumerate(parts):
+            rhex = raw_lines[idx] if (raw_lines is not None and idx < len(raw_lines)) else ""
+            self._entries.append(LogEntry(seq=self._next_seq, timestamp=ts, text=line, raw_hex=rhex))
             self._next_seq += 1
             added += 1
         return added
@@ -109,6 +138,8 @@ class RingLogBuffer:
             count = len(self._entries)
             self._entries.clear()
             self._partial = ""
+            self._partial_raw.clear()
+            self._pending_crlf_raw = False
             self._decoder.reset()
             return count
 
