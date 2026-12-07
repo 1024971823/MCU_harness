@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import McuStudio
 import "../components"
@@ -8,14 +9,103 @@ import "../components"
 Item {
     id: root
     property bool compact: width < 560
+    property bool showScope: true
+    property bool scopeNormalized: true
+    property string writeExpr: ""
+    property string writeTypeName: ""
+    property string writeAddrHex: ""
+    property string writeCurDisplay: ""
+
     signal toastRequested(string msg, string level)
+
+    readonly property var scopeSeries: {
+        var rev = Workbench.watchModel ? Workbench.watchModel.revision : 0
+        void(rev)
+        return Workbench.watchModel ? Workbench.watchModel.plotSeries() : []
+    }
+
+    readonly property var suggestions: {
+        var arr = Workbench.watchSuggestions
+        if (!arr) return []
+        if (Array.isArray(arr)) return arr
+        if (typeof arr === "object" && arr.length !== undefined) {
+            var out = []
+            for (var i = 0; i < arr.length; ++i) out.push(arr[i])
+            return out
+        }
+        return []
+    }
 
     function submitWatch() {
         var expr = exprField.text.trim()
         if (expr.length === 0) return
         Workbench.addWatch(expr)
         exprField.text = ""
+        Workbench.clearWatchSuggestions()
         root.toastRequested(qsTr("Added watch: %1").arg(expr), "info")
+    }
+
+    function applySuggestion(item) {
+        if (!item) return
+        var ex = String(item.expr || "")
+        var k = String(item.kind || "")
+        if (k === "struct" || k === "union") {
+            exprField.text = ex + "."
+            exprField.inputField.forceActiveFocus()
+            Workbench.searchWatchSymbols(exprField.text)
+        } else {
+            Workbench.addWatch(ex)
+            exprField.text = ""
+            Workbench.clearWatchSuggestions()
+            root.toastRequested(qsTr("Added watch: %1").arg(ex), "info")
+        }
+    }
+
+    function openWriteDialog(expr, typeName, addrHex, curDisplay) {
+        root.writeExpr = expr
+        root.writeTypeName = typeName
+        root.writeAddrHex = addrHex
+        root.writeCurDisplay = curDisplay
+        writeValueField.text = curDisplay
+        confirmWriteDlg.open()
+        writeValueField.inputField.forceActiveFocus()
+    }
+
+    Timer {
+        id: searchDebounce
+        interval: 180
+        repeat: false
+        onTriggered: {
+            var q = exprField.text.trim()
+            if (q.length > 0) {
+                Workbench.searchWatchSymbols(q)
+            } else {
+                Workbench.clearWatchSuggestions()
+            }
+        }
+    }
+
+    Connections {
+        target: Workbench
+        function onWatchWriteFinished(expr, ok, message) {
+            root.toastRequested(message, ok ? "success" : "error")
+        }
+    }
+
+    FileDialog {
+        id: csvSaveDlg
+        title: qsTr("Export Watch Waveforms to CSV")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("CSV files (*.csv)"), qsTr("All files (*)")]
+        defaultSuffix: "csv"
+        onAccepted: {
+            var ok = Workbench.watchModel.exportCsv(selectedFile)
+            root.toastRequested(
+                ok ? qsTr("Exported waveforms to %1").arg(Utils.basename(selectedFile))
+                   : qsTr("Failed to export CSV (no numeric samples)"),
+                ok ? "success" : "error"
+            )
+        }
     }
 
     ColumnLayout {
@@ -23,7 +113,7 @@ Item {
         anchors.margins: root.compact ? Theme.s3 : Theme.s5
         spacing: Theme.s3
 
-        // Header (full title shown when maximized; compact panel relies on PanelHeader)
+        // Header
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.s2 + 2
@@ -53,7 +143,7 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: qsTr("Non-intrusive RAM symbol & expression sampling")
+                    text: qsTr("Non-intrusive RAM symbol sampling, safe write & oscilloscope")
                     font.family: Theme.fontSans
                     font.pixelSize: Theme.textXs
                     color: Theme.textSecondary
@@ -64,7 +154,7 @@ Item {
             Text {
                 visible: root.compact
                 Layout.fillWidth: true
-                text: qsTr("Non-intrusive RAM symbol & expression sampling")
+                text: qsTr("DWARF Live Watch & Scope")
                 font.family: Theme.fontSans
                 font.pixelSize: Theme.textXs
                 color: Theme.textSecondary
@@ -75,6 +165,24 @@ Item {
                 hue: Theme.hueCyan
                 text: qsTr("%1 symbols").arg(watchRep.count)
                 compact: root.compact
+            }
+
+            IconButton {
+                buttonSize: 28
+                iconSize: 14
+                iconName: Icons.activity
+                active: root.showScope
+                tooltipText: root.showScope ? qsTr("Hide Oscilloscope") : qsTr("Show Oscilloscope")
+                onClicked: root.showScope = !root.showScope
+            }
+
+            IconButton {
+                buttonSize: 28
+                iconSize: 14
+                iconName: Icons.download
+                enabled: watchRep.count > 0
+                tooltipText: qsTr("Export CSV")
+                onClicked: csvSaveDlg.open()
             }
 
             IconButton {
@@ -113,9 +221,10 @@ Item {
                 monospace: true
                 leadingIcon: Icons.plus
                 placeholderText: root.compact
-                    ? qsTr("Symbol or expression (e.g. g_ticks)...")
-                    : qsTr("Enter C expression or symbol (e.g. g_ticks, motor.iq_meas, TIM1->CCR1)...")
+                    ? qsTr("Search ELF symbol or expression...")
+                    : qsTr("Search ELF symbols or enter C expression (e.g. g_ticks, motor.iq)...")
                 clearable: true
+                onTextEdited: searchDebounce.restart()
                 onAccepted: root.submitWatch()
             }
 
@@ -125,6 +234,138 @@ Item {
                 text: root.compact ? qsTr("Add") : qsTr("Add Watch")
                 enabled: exprField.text.trim().length > 0
                 onClicked: root.submitWatch()
+            }
+        }
+
+        // ELF Symbol Autocomplete Suggestions Card (only visible while typing matches)
+        Rectangle {
+            visible: root.suggestions.length > 0
+            Layout.fillWidth: true
+            implicitHeight: Math.min(200, sugCol.implicitHeight + Theme.s2 * 2)
+            radius: Theme.radiusMd + 2
+            color: Theme.bgSurface
+            border.color: Theme.alpha(Theme.hueCyan, 0.45)
+            border.width: 1
+            clip: true
+
+            ScrollView {
+                anchors.fill: parent
+                anchors.margins: Theme.s2
+                contentWidth: availableWidth
+                ScrollBar.vertical: AppScrollBar {}
+
+                ColumnLayout {
+                    id: sugCol
+                    width: parent.width
+                    spacing: 2
+
+                    Repeater {
+                        model: root.suggestions
+
+                        delegate: Rectangle {
+                            id: sugRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            implicitHeight: sugInner.implicitHeight + Theme.s1 * 2 + 2
+                            radius: Theme.radiusSm + 2
+                            color: sugHover.hovered ? Theme.bgHover : "transparent"
+
+                            HoverHandler { id: sugHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: root.applySuggestion(sugRow.modelData) }
+
+                            RowLayout {
+                                id: sugInner
+                                anchors.fill: parent
+                                anchors.leftMargin: Theme.s2
+                                anchors.rightMargin: Theme.s2
+                                anchors.topMargin: Theme.s1
+                                anchors.bottomMargin: Theme.s1
+                                spacing: Theme.s2
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: String(sugRow.modelData.expr || "")
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: Theme.textXs
+                                    font.weight: Theme.weightMedium
+                                    color: Theme.textPrimary
+                                    elide: Text.ElideMiddle
+                                }
+
+                                Badge {
+                                    visible: !!(sugRow.modelData.type_name)
+                                    text: String(sugRow.modelData.type_name || "")
+                                    variant: "info"
+                                    compact: true
+                                }
+
+                                Text {
+                                    visible: !root.compact && !!(sugRow.modelData.address_hex)
+                                    text: String(sugRow.modelData.address_hex || "")
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 10
+                                    color: Theme.textMuted
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Multi-Channel Live Oscilloscope Card
+        Rectangle {
+            visible: root.showScope && watchRep.count > 0
+            Layout.fillWidth: true
+            implicitHeight: scopeCol.implicitHeight + Theme.s3 * 2
+            radius: Theme.radiusLg
+            color: Theme.bgSurface
+            border.color: Theme.borderSubtle
+            border.width: 1
+
+            ColumnLayout {
+                id: scopeCol
+                anchors.fill: parent
+                anchors.margins: Theme.s3
+                spacing: Theme.s2
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.s2
+
+                    Icon { name: Icons.activity; size: 14; color: Theme.hueCyan }
+
+                    Text {
+                        text: qsTr("Multi-Channel Scope")
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.textSm
+                        font.weight: Theme.weightSemiBold
+                        color: Theme.textPrimary
+                        Layout.fillWidth: true
+                    }
+
+                    AppButton {
+                        buttonSize: "sm"
+                        variant: "ghost"
+                        text: root.scopeNormalized ? qsTr("Norm Y") : qsTr("Shared Y")
+                        onClicked: root.scopeNormalized = !root.scopeNormalized
+                    }
+
+                    AppButton {
+                        buttonSize: "sm"
+                        variant: "secondary"
+                        iconName: Workbench.watchModel.plotPaused ? Icons.play : Icons.pause
+                        text: Workbench.watchModel.plotPaused ? qsTr("Resume") : qsTr("Pause")
+                        onClicked: Workbench.watchModel.plotPaused = !Workbench.watchModel.plotPaused
+                    }
+                }
+
+                LiveWaveformCanvas {
+                    Layout.fillWidth: true
+                    series: root.scopeSeries
+                    normalized: root.scopeNormalized
+                    compact: root.compact
+                }
             }
         }
 
@@ -138,7 +379,7 @@ Item {
                 anchors.fill: parent
                 iconName: Icons.variable
                 title: qsTr("No Watch Expressions")
-                description: qsTr("Add a firmware symbol or struct field above to monitor live memory values via ELF DWARF info.")
+                description: qsTr("Search an ELF symbol or enter a C struct field above to monitor, plot, or safely tune live target variables.")
             }
 
             ScrollView {
@@ -179,6 +420,9 @@ Item {
                                 required property bool changed
                                 required property int changeSerial
                                 required property var history
+                                required property bool plotEnabled
+                                required property string seriesColor
+                                required property bool writable
 
                                 readonly property bool hasError: error && error.length > 0
                                 property bool showDetails: false
@@ -187,6 +431,7 @@ Item {
                                     var v = parseFloat(display)
                                     return (!hasError && !isNaN(v) && isFinite(v)) ? [v] : []
                                 }
+                                readonly property color chColor: (seriesColor && seriesColor.length > 0) ? seriesColor : Theme.hueCyan
 
                                 Component.onCompleted: sparkCanvas.requestPaint()
                                 onHistoryChanged: sparkCanvas.requestPaint()
@@ -208,10 +453,10 @@ Item {
                                 radius: Theme.radiusLg
                                 color: hasError
                                     ? Theme.warningSubtle
-                                    : (changed ? Theme.alpha(Theme.hueCyan, Theme.isDark ? 0.08 : 0.06) : Theme.bgSurface)
+                                    : (changed ? Theme.alpha(chColor, Theme.isDark ? 0.08 : 0.06) : Theme.bgSurface)
                                 border.color: hasError
                                     ? Theme.alpha(Theme.warning, 0.45)
-                                    : (changed ? Theme.alpha(Theme.hueCyan, 0.55) : (cardHover.hovered ? Theme.borderStrong : Theme.borderSubtle))
+                                    : (changed ? Theme.alpha(chColor, 0.55) : (cardHover.hovered ? Theme.borderStrong : Theme.borderSubtle))
                                 border.width: 1
 
                                 Behavior on border.color {
@@ -219,12 +464,11 @@ Item {
                                 }
                                 HoverHandler { id: cardHover }
 
-                                // Value change delta highlight flash
                                 Rectangle {
                                     id: flashRect
                                     anchors.fill: parent
                                     radius: parent.radius
-                                    color: Theme.alpha(Theme.hueCyan, 0.18)
+                                    color: Theme.alpha(watchCard.chColor, 0.18)
                                     opacity: 0.0
                                 }
 
@@ -240,15 +484,28 @@ Item {
                                     anchors.margins: Theme.s3
                                     spacing: Theme.s2
 
-                                    // Top / Main Row
+                                    // Top Row
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: Theme.s2
 
-                                        StatusDot {
-                                            size: 7
-                                            color: watchCard.hasError ? Theme.warning : (watchCard.changed ? Theme.hueCyan : Theme.hueSlate)
-                                            pulsing: watchCard.changed
+                                        // Clickable Plot Channel Toggle Dot
+                                        Rectangle {
+                                            width: 12
+                                            height: 12
+                                            radius: 6
+                                            color: watchCard.plotEnabled ? watchCard.chColor : "transparent"
+                                            border.color: watchCard.hasError ? Theme.warning : watchCard.chColor
+                                            border.width: 1.8
+
+                                            HoverHandler { id: chHover; cursorShape: Qt.PointingHandCursor }
+                                            TapHandler {
+                                                onTapped: Workbench.watchModel.setPlotEnabled(watchCard.expr, !watchCard.plotEnabled)
+                                            }
+                                            AppToolTip {
+                                                visible: chHover.hovered
+                                                text: watchCard.plotEnabled ? qsTr("Hide from oscilloscope") : qsTr("Show on oscilloscope")
+                                            }
                                         }
 
                                         Text {
@@ -273,6 +530,20 @@ Item {
                                             text: qsTr("DELTA")
                                             variant: "accent"
                                             compact: true
+                                        }
+
+                                        IconButton {
+                                            visible: watchCard.writable
+                                            buttonSize: 24
+                                            iconSize: 13
+                                            iconName: Icons.squarePen
+                                            tooltipText: qsTr("Write new value to target RAM")
+                                            onClicked: root.openWriteDialog(
+                                                watchCard.expr,
+                                                watchCard.typeName,
+                                                watchCard.addressHex,
+                                                watchCard.display
+                                            )
                                         }
 
                                         IconButton {
@@ -305,7 +576,7 @@ Item {
                                         }
                                     }
 
-                                    // Value + Sparkline Row (stacks or expands cleanly)
+                                    // Value + Mini Sparkline Row
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: Theme.s3
@@ -320,7 +591,7 @@ Item {
                                                 font.family: watchCard.hasError ? Theme.fontSans : Theme.fontMono
                                                 font.pixelSize: root.compact ? Theme.textMd : Theme.textLg
                                                 font.weight: Theme.weightSemiBold
-                                                color: watchCard.hasError ? Theme.warning : Theme.hueCyan
+                                                color: watchCard.hasError ? Theme.warning : watchCard.chColor
                                                 elide: Text.ElideRight
                                             }
 
@@ -347,11 +618,10 @@ Item {
                                             }
                                         }
 
-                                        // Rhine Lab Oscilloscope Waveform Viewport
                                         Rectangle {
                                             visible: !watchCard.hasError && watchCard.samples.length > 0
-                                            Layout.preferredWidth: root.compact ? 116 : 196
-                                            Layout.preferredHeight: 54
+                                            Layout.preferredWidth: root.compact ? 112 : 186
+                                            Layout.preferredHeight: 50
                                             radius: Theme.radiusMd
                                             color: Theme.codeBg
                                             border.color: Theme.borderSubtle
@@ -377,7 +647,6 @@ Item {
                                                     var w = width - padX * 2
                                                     var h = height - padY * 2
 
-                                                    // Subtle graticule grid
                                                     ctx.strokeStyle = Theme.alpha(Theme.borderStrong, Theme.isDark ? 0.25 : 0.35).toString()
                                                     ctx.lineWidth = 0.8
                                                     for (var gy = 0; gy <= 2; ++gy) {
@@ -385,13 +654,6 @@ Item {
                                                         ctx.beginPath()
                                                         ctx.moveTo(padX, ly)
                                                         ctx.lineTo(padX + w, ly)
-                                                        ctx.stroke()
-                                                    }
-                                                    for (var gx = 1; gx < 4; ++gx) {
-                                                        var lx = padX + (gx / 4) * w
-                                                        ctx.beginPath()
-                                                        ctx.moveTo(lx, padY)
-                                                        ctx.lineTo(lx, padY + h)
                                                         ctx.stroke()
                                                     }
 
@@ -403,9 +665,8 @@ Item {
                                                     }
                                                     var span = maxV - minV
 
-                                                    // Area fill beneath waveform
                                                     if (pts.length > 1) {
-                                                        ctx.fillStyle = Theme.alpha(Theme.hueCyan, 0.16).toString()
+                                                        ctx.fillStyle = Theme.alpha(watchCard.chColor, 0.16).toString()
                                                         ctx.beginPath()
                                                         ctx.moveTo(padX, padY + h)
                                                         for (var f = 0; f < pts.length; ++f) {
@@ -419,10 +680,9 @@ Item {
                                                         ctx.fill()
                                                     }
 
-                                                    // Crisp signal trace
                                                     ctx.lineWidth = 1.8
                                                     ctx.lineJoin = "round"
-                                                    ctx.strokeStyle = Theme.hueCyan.toString()
+                                                    ctx.strokeStyle = watchCard.chColor.toString()
                                                     ctx.beginPath()
                                                     if (pts.length === 1) {
                                                         var midY = padY + h / 2
@@ -439,7 +699,6 @@ Item {
                                                     }
                                                     ctx.stroke()
 
-                                                    // Latest live sample node
                                                     var lastNorm = span > 0 ? (pts[pts.length - 1] - minV) / span : 0.5
                                                     var lastY = pts.length === 1 ? (padY + h / 2) : (padY + h - lastNorm * h)
                                                     ctx.fillStyle = Theme.accent.toString()
@@ -474,5 +733,80 @@ Item {
                 }
             }
         }
+    }
+
+    // HITL Safe Variable Write Confirmation Dialog
+    AppDialog {
+        id: confirmWriteDlg
+        dialogWidth: 460
+        iconName: Icons.squarePen
+        iconColor: Theme.hueCyan
+        stripColor: Theme.hueCyan
+        title: qsTr("Write Target Variable")
+        subtitle: qsTr("Live RAM write is safety-checked and audited")
+
+        KeyValueRow {
+            Layout.fillWidth: true
+            label: qsTr("Symbol")
+            value: root.writeExpr
+            monospace: true
+        }
+        KeyValueRow {
+            Layout.fillWidth: true
+            label: qsTr("Type / Addr")
+            value: root.writeTypeName + (root.writeAddrHex ? (" @ " + root.writeAddrHex) : "")
+            monospace: true
+        }
+        KeyValueRow {
+            Layout.fillWidth: true
+            label: qsTr("Current Value")
+            value: root.writeCurDisplay
+            monospace: true
+        }
+
+        AppTextField {
+            id: writeValueField
+            Layout.fillWidth: true
+            monospace: true
+            placeholderText: qsTr("Enter new scalar value (decimal, 0x..., true/false)...")
+            onAccepted: {
+                if ((Workbench.interlockMode || "interactive") !== "read_only" && writeValueField.text.trim().length > 0) {
+                    Workbench.writeWatchValue(root.writeExpr, writeValueField.text)
+                    confirmWriteDlg.close()
+                }
+            }
+        }
+
+        Text {
+            visible: (Workbench.interlockMode || "interactive") === "read_only"
+            Layout.fillWidth: true
+            text: qsTr("Memory writes are blocked while Safety Interlock is in Read-Only mode.")
+            font.family: Theme.fontSans
+            font.pixelSize: Theme.textXs
+            color: Theme.hueRose
+            wrapMode: Text.WordWrap
+        }
+
+        footer: [
+            Item { Layout.fillWidth: true },
+            AppButton {
+                variant: "ghost"
+                text: qsTr("Cancel")
+                onClicked: confirmWriteDlg.close()
+            },
+            GradientButton {
+                buttonSize: "sm"
+                iconName: Icons.squarePen
+                loading: Workbench.watchWriting
+                enabled: !Workbench.watchWriting
+                    && (Workbench.interlockMode || "interactive") !== "read_only"
+                    && writeValueField.text.trim().length > 0
+                text: Workbench.watchWriting ? qsTr("Writing…") : qsTr("Write RAM")
+                onClicked: {
+                    Workbench.writeWatchValue(root.writeExpr, writeValueField.text)
+                    confirmWriteDlg.close()
+                }
+            }
+        ]
     }
 }
