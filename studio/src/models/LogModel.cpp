@@ -1,7 +1,30 @@
 #include "models/LogModel.h"
 
 #include <QDateTime>
+#include <QFile>
 #include <QRegularExpression>
+#include <QTextStream>
+#include <QUrl>
+
+namespace {
+
+QString bytesToSpacedHex(const QByteArray &raw) {
+    if (raw.isEmpty()) {
+        return {};
+    }
+    QString out;
+    out.reserve(raw.size() * 3);
+    for (int i = 0; i < raw.size(); ++i) {
+        if (i > 0) {
+            out.append(QLatin1Char(' '));
+        }
+        const unsigned char b = static_cast<unsigned char>(raw.at(i));
+        out.append(QString::asprintf("%02X", b));
+    }
+    return out;
+}
+
+} // namespace
 
 LogModel::LogModel(int maxLines, QObject *parent)
     : QAbstractListModel(parent)
@@ -25,6 +48,7 @@ QVariant LogModel::data(const QModelIndex &index, int role) const {
     case TimeTextRole:  return e.timeText;
     case TextRole:      return e.text;
     case LevelRole:     return e.level;
+    case RawHexRole:    return e.rawHex.isEmpty() ? bytesToSpacedHex(e.text.toUtf8()) : e.rawHex;
     default:            return {};
     }
 }
@@ -36,6 +60,7 @@ QHash<int, QByteArray> LogModel::roleNames() const {
         {TimeTextRole,  "timeText"},
         {TextRole,      "text"},
         {LevelRole,     "level"},
+        {RawHexRole,    "rawHex"},
     };
 }
 
@@ -74,8 +99,45 @@ void LogModel::clear() {
     emit countChanged();
 }
 
-void LogModel::appendEntry(quint64 seq, double timestamp, const QString &text, const QString &level) {
-    appendEntries({Entry{seq, timestamp, formatTime(timestamp), text, inferLevel(text, level)}});
+void LogModel::appendEntry(quint64 seq, double timestamp, const QString &text, const QString &level, const QString &rawHex) {
+    appendEntries({Entry{seq, timestamp, formatTime(timestamp), text, inferLevel(text, level), rawHex}});
+}
+
+bool LogModel::exportToFile(const QString &filePathOrUrl, bool asHex) const {
+    QString path = filePathOrUrl.trimmed();
+    const QUrl url(path);
+    if (url.isLocalFile()) {
+        path = url.toLocalFile();
+    }
+    if (path.isEmpty() || m_entries.isEmpty()) {
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+        return false;
+    }
+    QTextStream out(&file);
+    for (const Entry &e : m_entries) {
+        const QString body = asHex
+            ? (e.rawHex.isEmpty() ? bytesToSpacedHex(e.text.toUtf8()) : e.rawHex)
+            : e.text;
+        out << "[" << e.timeText << "] " << body << "\n";
+    }
+    return true;
+}
+
+QString LogModel::recentLinesText(int count) const {
+    if (m_entries.isEmpty() || count <= 0) {
+        return {};
+    }
+    const int start = qMax(0, m_entries.size() - count);
+    QStringList lines;
+    lines.reserve(m_entries.size() - start);
+    for (int i = start; i < m_entries.size(); ++i) {
+        const Entry &e = m_entries.at(i);
+        lines.append(QStringLiteral("[%1] %2").arg(e.timeText, e.text));
+    }
+    return lines.join(QLatin1Char('\n'));
 }
 
 void LogModel::appendEntries(const QList<Entry> &entries) {

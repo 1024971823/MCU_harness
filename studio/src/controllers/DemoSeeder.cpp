@@ -51,6 +51,10 @@ void DemoSeeder::seed(WorkbenchController *wb,
     probe.insert(QStringLiteral("backend"), QStringLiteral("jlink"));
     probe.insert(QStringLiteral("interface"), QStringLiteral("SWD"));
     probe.insert(QStringLiteral("serialNo"), QStringLiteral("601029481"));
+    const bool faultDemo = (state == QStringLiteral("plugin-probe") || state == QStringLiteral("plugin-peripherals"));
+    probe.insert(QStringLiteral("faultActive"), faultDemo);
+    probe.insert(QStringLiteral("ipsr"), faultDemo ? 3 : 0);
+    probe.insert(QStringLiteral("exceptionName"), faultDemo ? QStringLiteral("HardFault") : QStringLiteral("Thread Mode"));
     wb->setProbeMap(probe);
 
     QVariantMap rtt;
@@ -80,23 +84,23 @@ void DemoSeeder::seed(WorkbenchController *wb,
     const double baseTs = 1764142600.0;
     wb->rttLogs()->clear();
     wb->rttLogs()->appendEntries({
-        {1, baseTs + 0.10, QString(), QStringLiteral("[BOOT] STM32H563VIT6 SYSCLK=250MHz HSE=24MHz"), QStringLiteral("info")},
-        {2, baseTs + 0.25, QString(), QStringLiteral("[FOC] TIM1 center-aligned PWM 20kHz armed"), QStringLiteral("info")},
-        {3, baseTs + 0.42, QString(), QStringLiteral("[RTOS] ControlTask high-water warning: 360B free"), QStringLiteral("warn")},
-        {4, baseTs + 0.70, QString(), QStringLiteral("[FAULT] UsageFault/BusFault caught at usart.c:145 (CFSR=0x00008200)"), QStringLiteral("error")},
-        {5, baseTs + 0.95, QString(), QStringLiteral("[FOC] Iq_ref=1200mA Iq_meas=1185mA Vbus=24.1V"), QStringLiteral("info")},
+        {1, baseTs + 0.10, QString(), QStringLiteral("[BOOT] STM32H563VIT6 SYSCLK=250MHz HSE=24MHz"), QStringLiteral("info"), QString()},
+        {2, baseTs + 0.25, QString(), QStringLiteral("[FOC] TIM1 center-aligned PWM 20kHz armed"), QStringLiteral("info"), QString()},
+        {3, baseTs + 0.42, QString(), QStringLiteral("[RTOS] ControlTask high-water warning: 360B free"), QStringLiteral("warn"), QString()},
+        {4, baseTs + 0.70, QString(), QStringLiteral("[FAULT] UsageFault/BusFault caught at usart.c:145 (CFSR=0x00008200)"), QStringLiteral("error"), QString()},
+        {5, baseTs + 0.95, QString(), QStringLiteral("[FOC] Iq_ref=1200mA Iq_meas=1185mA Vbus=24.1V"), QStringLiteral("info"), QString()},
     });
 
     wb->uartLogs()->clear();
     wb->uartLogs()->appendEntries({
-        {1, baseTs + 0.15, QString(), QStringLiteral("UART3 DMA RX initialized @ 115200 8N1"), QStringLiteral("info")},
-        {2, baseTs + 0.60, QString(), QStringLiteral("CMD> status -> MOTOR_RUN_CLOSED_LOOP"), QStringLiteral("info")},
+        {1, baseTs + 0.15, QString(), QStringLiteral("UART3 DMA RX initialized @ 115200 8N1"), QStringLiteral("info"), QString()},
+        {2, baseTs + 0.60, QString(), QStringLiteral("CMD> status -> MOTOR_RUN_CLOSED_LOOP"), QStringLiteral("info"), QString()},
     });
 
     wb->engineLogs()->clear();
     wb->engineLogs()->appendEntries({
-        {1, baseTs + 0.01, QString(), QStringLiteral("[rpc] Ready: session=sess-20261126-foc backend=jlink"), QStringLiteral("info")},
-        {2, baseTs + 0.50, QString(), QStringLiteral("[interlock] mode=interactive, hard_deny ranges loaded (STM32H563)"), QStringLiteral("info")},
+        {1, baseTs + 0.01, QString(), QStringLiteral("[rpc] Ready: session=sess-20261126-foc backend=jlink"), QStringLiteral("info"), QString()},
+        {2, baseTs + 0.50, QString(), QStringLiteral("[interlock] mode=interactive, hard_deny ranges loaded (STM32H563)"), QStringLiteral("info"), QString()},
     });
 
     // Live Watch
@@ -399,4 +403,329 @@ void DemoSeeder::seed(WorkbenchController *wb,
     if (state == QStringLiteral("crash") && diagnostics) {
         diagnostics->seedDemoCrashReport();
     }
+
+    // Build & Footprint demo state
+    QVariantMap lastBuild;
+    lastBuild.insert(QStringLiteral("success"), true);
+    lastBuild.insert(QStringLiteral("build_system"), QStringLiteral("cmake"));
+    lastBuild.insert(QStringLiteral("duration_s"), 2.4);
+    lastBuild.insert(QStringLiteral("total_errors"), 0);
+    lastBuild.insert(QStringLiteral("total_warnings"), 1);
+    lastBuild.insert(QStringLiteral("warnings"), QVariantList{
+        QVariantMap{
+            {QStringLiteral("file"), QStringLiteral("Core/Src/foc_loop.c")},
+            {QStringLiteral("line"), 118},
+            {QStringLiteral("column"), 9},
+            {QStringLiteral("severity"), QStringLiteral("warning")},
+            {QStringLiteral("message"), QStringLiteral("implicit conversion loses floating-point precision: 'double' to 'float'")},
+            {QStringLiteral("flag"), QStringLiteral("-Wdouble-promotion")},
+        }
+    });
+
+    QVariantMap footprint;
+    footprint.insert(QStringLiteral("elf_path"), QStringLiteral("/workspace/stm32h563_foc_drive/build/Release/motor_foc.elf"));
+    footprint.insert(QStringLiteral("flash_bytes"), 188416);
+    footprint.insert(QStringLiteral("ram_bytes"), 73728);
+    footprint.insert(QStringLiteral("text_bytes"), 161280);
+    footprint.insert(QStringLiteral("rodata_bytes"), 23040);
+    footprint.insert(QStringLiteral("data_bytes"), 4096);
+    footprint.insert(QStringLiteral("bss_bytes"), 69632);
+    footprint.insert(QStringLiteral("stack_headroom_bytes"), 49152);
+    footprint.insert(QStringLiteral("map_regions"), QVariantList{
+        QVariantMap{
+            {QStringLiteral("name"), QStringLiteral("FLASH")},
+            {QStringLiteral("origin"), 0x08000000},
+            {QStringLiteral("used_bytes"), 188416},
+            {QStringLiteral("length"), 2097152},
+            {QStringLiteral("percent"), 8.98},
+        },
+        QVariantMap{
+            {QStringLiteral("name"), QStringLiteral("RAM")},
+            {QStringLiteral("origin"), 0x20000000},
+            {QStringLiteral("used_bytes"), 73728},
+            {QStringLiteral("length"), 655360},
+            {QStringLiteral("percent"), 11.25},
+        }
+    });
+    footprint.insert(QStringLiteral("top_flash_symbols"), QVariantList{
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("FOC_RunCurrentLoop")}, {QStringLiteral("size"), 6420}, {QStringLiteral("address"), QStringLiteral("0x08004120")}, {QStringLiteral("section"), QStringLiteral(".text")}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("HAL_UART_IRQHandler")}, {QStringLiteral("size"), 3840}, {QStringLiteral("address"), QStringLiteral("0x08008800")}, {QStringLiteral("section"), QStringLiteral(".text")}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("vTaskSwitchContext")}, {QStringLiteral("size"), 2912}, {QStringLiteral("address"), QStringLiteral("0x08011200")}, {QStringLiteral("section"), QStringLiteral(".text")}},
+    });
+    footprint.insert(QStringLiteral("top_ram_symbols"), QVariantList{
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("ucHeap")}, {QStringLiteral("size"), 32768}, {QStringLiteral("address"), QStringLiteral("0x20001400")}, {QStringLiteral("section"), QStringLiteral(".bss")}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("s_rxRingBuf")}, {QStringLiteral("size"), 8192}, {QStringLiteral("address"), QStringLiteral("0x20009400")}, {QStringLiteral("section"), QStringLiteral(".bss")}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("g_focCtrl")}, {QStringLiteral("size"), 1536}, {QStringLiteral("address"), QStringLiteral("0x20000400")}, {QStringLiteral("section"), QStringLiteral(".data")}},
+    });
+    footprint.insert(QStringLiteral("layer_contributions"), QVariantList{
+        QVariantMap{{QStringLiteral("layer"), QStringLiteral("App")}, {QStringLiteral("flash_bytes"), 82400}, {QStringLiteral("flash_percent"), 43.7}, {QStringLiteral("ram_bytes"), 18432}, {QStringLiteral("ram_percent"), 25.0}},
+        QVariantMap{{QStringLiteral("layer"), QStringLiteral("RTOS")}, {QStringLiteral("flash_bytes"), 44800}, {QStringLiteral("flash_percent"), 23.8}, {QStringLiteral("ram_bytes"), 36864}, {QStringLiteral("ram_percent"), 50.0}},
+        QVariantMap{{QStringLiteral("layer"), QStringLiteral("HAL")}, {QStringLiteral("flash_bytes"), 61216}, {QStringLiteral("flash_percent"), 32.5}, {QStringLiteral("ram_bytes"), 18432}, {QStringLiteral("ram_percent"), 25.0}},
+    });
+    wb->setBuildDemo(
+        lastBuild,
+        footprint,
+        state == QStringLiteral("plugin-build"),
+        QStringLiteral("/workspace/stm32h563_foc_drive/build/Release/motor_foc.elf"));
+
+    // Crash & SVD / Peripheral Doctor demo state
+    QVariantMap crashReport;
+    crashReport.insert(QStringLiteral("fault_detected"), true);
+    crashReport.insert(QStringLiteral("summary"), QStringLiteral("[Cortex-M33] HardFault: Precise BusFault at Core/Src/usart.c:145"));
+    crashReport.insert(QStringLiteral("active_exception"), QStringLiteral("HardFault"));
+    crashReport.insert(QStringLiteral("ipsr"), 3);
+    crashReport.insert(QStringLiteral("core"), QVariantMap{
+        {QStringLiteral("core_name"), QStringLiteral("Cortex-M33")},
+        {QStringLiteral("arch"), QStringLiteral("Armv8-M Mainline")},
+    });
+    crashReport.insert(QStringLiteral("scb_registers"), QVariantMap{
+        {QStringLiteral("CFSR"), QStringLiteral("0x00008200")},
+        {QStringLiteral("HFSR"), QStringLiteral("0x40000000")},
+        {QStringLiteral("ICSR"), QStringLiteral("0x00000003")},
+    });
+    crashReport.insert(QStringLiteral("fault_addresses"), QVariantMap{
+        {QStringLiteral("BFAR"), QStringLiteral("0x00000000")},
+    });
+    crashReport.insert(QStringLiteral("active_faults"), QVariantList{
+        QVariantMap{
+            {QStringLiteral("register"), QStringLiteral("BFSR")},
+            {QStringLiteral("name"), QStringLiteral("PRECISERR")},
+            {QStringLiteral("bit"), 9},
+            {QStringLiteral("title"), QStringLiteral("Precise Data Bus Error")},
+            {QStringLiteral("description"), QStringLiteral("DMA/load accessed unmapped address in BFAR (0x00000000).")},
+        },
+        QVariantMap{
+            {QStringLiteral("register"), QStringLiteral("HFSR")},
+            {QStringLiteral("name"), QStringLiteral("FORCED")},
+            {QStringLiteral("bit"), 30},
+            {QStringLiteral("title"), QStringLiteral("Escalated Configurable Fault")},
+            {QStringLiteral("description"), QStringLiteral("BusFault escalated to HardFault.")},
+        },
+    });
+    crashReport.insert(QStringLiteral("stacked_frame"), QVariantMap{
+        {QStringLiteral("stack_pointer"), QStringLiteral("PSP")},
+        {QStringLiteral("sp_address"), QStringLiteral("0x20001EA0")},
+        {QStringLiteral("stacked_pc"), QStringLiteral("0x08004A1C")},
+        {QStringLiteral("stacked_lr"), QStringLiteral("0x080049D5")},
+        {QStringLiteral("stacked_xpsr"), QStringLiteral("0x61000000")},
+        {QStringLiteral("r0"), QStringLiteral("0x00000000")},
+        {QStringLiteral("r1"), QStringLiteral("0x20009400")},
+    });
+    crashReport.insert(QStringLiteral("locations"), QVariantMap{
+        {QStringLiteral("stacked_pc"), QVariantMap{
+            {QStringLiteral("address"), QStringLiteral("0x08004A1C")},
+            {QStringLiteral("file"), QStringLiteral("Core/Src/usart.c")},
+            {QStringLiteral("line"), 145},
+            {QStringLiteral("function"), QStringLiteral("Uart_StartRx")},
+        }},
+    });
+    crashReport.insert(QStringLiteral("recommendations"), QVariantList{
+        QStringLiteral("Check NULL ring buffer pointer passed into HAL_UART_Receive_DMA at Core/Src/usart.c:145."),
+    });
+
+    QVariantMap svdPeripherals;
+    svdPeripherals.insert(QStringLiteral("device"), QStringLiteral("STM32H563"));
+    svdPeripherals.insert(QStringLiteral("peripherals"), QVariantList{
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("USART3")}, {QStringLiteral("group"), QStringLiteral("USART")}, {QStringLiteral("base_address"), QStringLiteral("0x40004800")}, {QStringLiteral("register_count"), 12}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("TIM1")},   {QStringLiteral("group"), QStringLiteral("TIM")},   {QStringLiteral("base_address"), QStringLiteral("0x40012C00")}, {QStringLiteral("register_count"), 20}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("GPDMA1")}, {QStringLiteral("group"), QStringLiteral("DMA")},   {QStringLiteral("base_address"), QStringLiteral("0x40020000")}, {QStringLiteral("register_count"), 24}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("GPIOA")},  {QStringLiteral("group"), QStringLiteral("GPIO")},  {QStringLiteral("base_address"), QStringLiteral("0x42020000")}, {QStringLiteral("register_count"), 10}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("GPIOD")},  {QStringLiteral("group"), QStringLiteral("GPIO")},  {QStringLiteral("base_address"), QStringLiteral("0x42020C00")}, {QStringLiteral("register_count"), 10}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("RCC")},    {QStringLiteral("group"), QStringLiteral("RCC")},   {QStringLiteral("base_address"), QStringLiteral("0x44020C00")}, {QStringLiteral("register_count"), 48}},
+    });
+
+    QVariantMap svdRegisters;
+    svdRegisters.insert(QStringLiteral("peripheral"), QStringLiteral("USART3"));
+    svdRegisters.insert(QStringLiteral("base_address"), QStringLiteral("0x40004800"));
+    svdRegisters.insert(QStringLiteral("registers"), QVariantList{
+        QVariantMap{
+            {QStringLiteral("register"), QStringLiteral("CR1")},
+            {QStringLiteral("address"), QStringLiteral("0x40004800")},
+            {QStringLiteral("raw_hex"), QStringLiteral("0x0000002D")},
+            {QStringLiteral("reset_value"), QStringLiteral("0x00000000")},
+            {QStringLiteral("is_reset_value"), false},
+            {QStringLiteral("changed"), false},
+            {QStringLiteral("fields"), QVariantList{
+                QVariantMap{{QStringLiteral("name"), QStringLiteral("UE")},     {QStringLiteral("bit_range"), QStringLiteral("[0]")}, {QStringLiteral("value"), 1}, {QStringLiteral("hex_value"), QStringLiteral("0x1")}, {QStringLiteral("meaning"), QStringLiteral("USART enabled")}},
+                QVariantMap{{QStringLiteral("name"), QStringLiteral("RE")},     {QStringLiteral("bit_range"), QStringLiteral("[2]")}, {QStringLiteral("value"), 1}, {QStringLiteral("hex_value"), QStringLiteral("0x1")}, {QStringLiteral("meaning"), QStringLiteral("Receiver enabled")}},
+                QVariantMap{{QStringLiteral("name"), QStringLiteral("TE")},     {QStringLiteral("bit_range"), QStringLiteral("[3]")}, {QStringLiteral("value"), 1}, {QStringLiteral("hex_value"), QStringLiteral("0x1")}, {QStringLiteral("meaning"), QStringLiteral("Transmitter enabled")}},
+                QVariantMap{{QStringLiteral("name"), QStringLiteral("RXNEIE")}, {QStringLiteral("bit_range"), QStringLiteral("[5]")}, {QStringLiteral("value"), 1}, {QStringLiteral("hex_value"), QStringLiteral("0x1")}, {QStringLiteral("meaning"), QStringLiteral("RXNE interrupt enabled")}},
+            }},
+        },
+        QVariantMap{
+            {QStringLiteral("register"), QStringLiteral("ISR")},
+            {QStringLiteral("address"), QStringLiteral("0x4000481C")},
+            {QStringLiteral("raw_hex"), QStringLiteral("0x006000D8")},
+            {QStringLiteral("reset_value"), QStringLiteral("0x006000C0")},
+            {QStringLiteral("is_reset_value"), false},
+            {QStringLiteral("changed"), true},
+            {QStringLiteral("prev_hex"), QStringLiteral("0x006000D0")},
+            {QStringLiteral("fields"), QVariantList{
+                QVariantMap{{QStringLiteral("name"), QStringLiteral("ORE")},  {QStringLiteral("bit_range"), QStringLiteral("[3]")}, {QStringLiteral("value"), 1}, {QStringLiteral("hex_value"), QStringLiteral("0x1")}, {QStringLiteral("meaning"), QStringLiteral("Overrun error detected")}},
+                QVariantMap{{QStringLiteral("name"), QStringLiteral("TXE")},  {QStringLiteral("bit_range"), QStringLiteral("[7]")}, {QStringLiteral("value"), 1}, {QStringLiteral("hex_value"), QStringLiteral("0x1")}, {QStringLiteral("meaning"), QStringLiteral("Transmit data register empty")}},
+            }},
+        },
+        QVariantMap{
+            {QStringLiteral("register"), QStringLiteral("BRR")},
+            {QStringLiteral("address"), QStringLiteral("0x4000480C")},
+            {QStringLiteral("raw_hex"), QStringLiteral("0x0000087A")},
+            {QStringLiteral("reset_value"), QStringLiteral("0x00000000")},
+            {QStringLiteral("is_reset_value"), false},
+            {QStringLiteral("changed"), false},
+            {QStringLiteral("fields"), QVariantList{}},
+        },
+    });
+
+    QVariantMap peripheralDiagnosis;
+    peripheralDiagnosis.insert(QStringLiteral("peripheral"), QStringLiteral("USART3"));
+    peripheralDiagnosis.insert(QStringLiteral("base_address"), QStringLiteral("0x40004800"));
+    peripheralDiagnosis.insert(QStringLiteral("healthy"), false);
+    peripheralDiagnosis.insert(QStringLiteral("highest_severity"), QStringLiteral("warning"));
+    peripheralDiagnosis.insert(QStringLiteral("summary"), QStringLiteral("USART3 clock enabled; Overrun Error (ORE=1) active in ISR."));
+    peripheralDiagnosis.insert(QStringLiteral("clock_gate"), QVariantMap{
+        {QStringLiteral("found_in_svd"), true},
+        {QStringLiteral("enabled"), true},
+        {QStringLiteral("clock_peripheral"), QStringLiteral("RCC")},
+        {QStringLiteral("register"), QStringLiteral("APB1LENR")},
+        {QStringLiteral("field"), QStringLiteral("USART3EN")},
+    });
+    peripheralDiagnosis.insert(QStringLiteral("nvic_irqs"), QVariantList{
+        QVariantMap{{QStringLiteral("irqn"), 39}, {QStringLiteral("name"), QStringLiteral("USART3")}, {QStringLiteral("enabled"), true}, {QStringLiteral("pending"), false}},
+    });
+    peripheralDiagnosis.insert(QStringLiteral("configured_gpio_pins"), QVariantList{
+        QVariantMap{{QStringLiteral("summary"), QStringLiteral("PD8 (AF7 USART3_TX)")}},
+        QVariantMap{{QStringLiteral("summary"), QStringLiteral("PD9 (AF7 USART3_RX)")}},
+    });
+    peripheralDiagnosis.insert(QStringLiteral("findings"), QVariantList{
+        QVariantMap{
+            {QStringLiteral("severity"), QStringLiteral("warning")},
+            {QStringLiteral("stage"), QStringLiteral("status")},
+            {QStringLiteral("code"), QStringLiteral("USART_ORE_SET")},
+            {QStringLiteral("title"), QStringLiteral("USART3 Overrun Error Flag (ISR.ORE = 1)")},
+            {QStringLiteral("detail"), QStringLiteral("Incoming RX byte arrived before previous RDR read completed.")},
+            {QStringLiteral("suggestion"), QStringLiteral("Clear ORE via ICR.ORECF or inspect GPDMA1 Channel 2 RX wrap timing.")},
+        },
+    });
+    wb->setDiagnoseDemo(crashReport, svdPeripherals, svdRegisters, peripheralDiagnosis);
+
+    // Phase 5 AI Workspace File Changes demo
+    if (state == QStringLiteral("agent-conversation") || state == QStringLiteral("chat-changes-drawer")) {
+        wb->setWorkspaceChangesDemo(QVariantList{
+            QVariantMap{
+                {QStringLiteral("path"), QStringLiteral("Core/Src/usart.c")},
+                {QStringLiteral("status"), QStringLiteral("modified")},
+                {QStringLiteral("addedLines"), 4},
+                {QStringLiteral("removedLines"), 1},
+                {QStringLiteral("editCount"), 1},
+                {QStringLiteral("diff"), QStringLiteral("--- a/Core/Src/usart.c\n+++ b/Core/Src/usart.c\n@@ -142,6 +142,9 @@ void Uart_StartRx(uint8_t *buf, uint16_t len)\n {\n-  HAL_UART_Receive_DMA(&huart3, buf, len);\n+  if (buf == NULL || len == 0U) {\n+    return;\n+  }\n+  HAL_UART_Receive_DMA(&huart3, buf, len);\n }")},
+            },
+            QVariantMap{
+                {QStringLiteral("path"), QStringLiteral("Core/Inc/foc_safety.h")},
+                {QStringLiteral("status"), QStringLiteral("created")},
+                {QStringLiteral("addedLines"), 6},
+                {QStringLiteral("removedLines"), 0},
+                {QStringLiteral("editCount"), 1},
+                {QStringLiteral("diff"), QStringLiteral("--- a/Core/Inc/foc_safety.h\n+++ b/Core/Inc/foc_safety.h\n@@ -0,0 +1,6 @@\n+#pragma once\n+#define FOC_IQ_MAX_MA   3500\n+#define FOC_VBUS_OV_MV 28500\n+#define FOC_WATCHDOG_MS   50")},
+            },
+        });
+    } else {
+        wb->setWorkspaceChangesDemo(QVariantList{});
+    }
+
+    // Phase 6 Multi-probe USB, DWT Trace, Logic Analyzer & HIL Runner demo state
+    const QVariantList demoUsbProbes = {
+        QVariantMap{
+            {QStringLiteral("backend"), QStringLiteral("jlink")},
+            {QStringLiteral("vendor"), QStringLiteral("SEGGER")},
+            {QStringLiteral("product"), QStringLiteral("J-Link PLUS")},
+            {QStringLiteral("serial_no"), QStringLiteral("601029481")},
+            {QStringLiteral("vid_pid"), QStringLiteral("1366:0101")},
+        },
+        QVariantMap{
+            {QStringLiteral("backend"), QStringLiteral("openocd")},
+            {QStringLiteral("vendor"), QStringLiteral("STMicroelectronics")},
+            {QStringLiteral("product"), QStringLiteral("STLINK-V3")},
+            {QStringLiteral("serial_no"), QStringLiteral("0034001A4746")},
+            {QStringLiteral("vid_pid"), QStringLiteral("0483:374e")},
+        },
+    };
+    const QVariantMap demoCycles{
+        {QStringLiteral("start_cycles"), 1024000},
+        {QStringLiteral("end_cycles"), 13524000},
+        {QStringLiteral("delta_cycles"), 12500000},
+        {QStringLiteral("elapsed_ms"), 50.02},
+        {QStringLiteral("estimated_mhz"), 249.90},
+        {QStringLiteral("cyccnt_advancing"), true},
+        {QStringLiteral("window_precision_note"), QStringLiteral("Estimated 249.90 MHz vs 250 MHz target (-0.04% error).")},
+    };
+    const QVariantMap demoProfile{
+        {QStringLiteral("total_samples"), 100},
+        {QStringLiteral("valid_samples"), 92},
+        {QStringLiteral("unique_pcs"), 14},
+        {QStringLiteral("summary"), QStringLiteral("92/100 active samples · 14 unique PCs · Peak: FOC_ParkClarkeLoop (41.3%)")},
+        {QStringLiteral("function_hotspots"), QVariantList{
+            QVariantMap{{QStringLiteral("symbol"), QStringLiteral("FOC_ParkClarkeLoop")}, {QStringLiteral("hits"), 38}, {QStringLiteral("active_percent"), 41.3}, {QStringLiteral("file"), QStringLiteral("Core/Src/foc_ctrl.c")}, {QStringLiteral("line"), 118}},
+            QVariantMap{{QStringLiteral("symbol"), QStringLiteral("SVPWM_UpdateDuty")},   {QStringLiteral("hits"), 24}, {QStringLiteral("active_percent"), 26.1}, {QStringLiteral("file"), QStringLiteral("Core/Src/svpwm.c")},    {QStringLiteral("line"), 64}},
+            QVariantMap{{QStringLiteral("symbol"), QStringLiteral("ADC1_IRQHandler")},    {QStringLiteral("hits"), 19}, {QStringLiteral("active_percent"), 20.7}, {QStringLiteral("file"), QStringLiteral("Core/Src/adc_dma.c")},  {QStringLiteral("line"), 92}},
+            QVariantMap{{QStringLiteral("symbol"), QStringLiteral("Uart_PollFrame")},     {QStringLiteral("hits"), 11}, {QStringLiteral("active_percent"), 11.9}, {QStringLiteral("file"), QStringLiteral("Core/Src/usart.c")},    {QStringLiteral("line"), 205}},
+        }},
+    };
+    const QVariantMap demoWatchpoints{
+        {QStringLiteral("num_comparators"), 4},
+        {QStringLiteral("watchpoints"), QVariantList{
+            QVariantMap{{QStringLiteral("slot"), 0}, {QStringLiteral("active"), true},  {QStringLiteral("matched"), true},  {QStringLiteral("address_hex"), QStringLiteral("0x20000410")}, {QStringLiteral("access"), QStringLiteral("write")}, {QStringLiteral("size_bytes"), 4}},
+            QVariantMap{{QStringLiteral("slot"), 1}, {QStringLiteral("active"), true},  {QStringLiteral("matched"), false}, {QStringLiteral("address_hex"), QStringLiteral("0x20000420")}, {QStringLiteral("access"), QStringLiteral("rw")},    {QStringLiteral("size_bytes"), 4}},
+            QVariantMap{{QStringLiteral("slot"), 2}, {QStringLiteral("active"), false}, {QStringLiteral("matched"), false}},
+            QVariantMap{{QStringLiteral("slot"), 3}, {QStringLiteral("active"), false}, {QStringLiteral("matched"), false}},
+        }},
+    };
+    const QVariantMap demoLogic{
+        {QStringLiteral("mode"), QStringLiteral("csv")},
+        {QStringLiteral("csv_report"), QVariantMap{
+            {QStringLiteral("sample_count"), 4000},
+            {QStringLiteral("duration_s"), 0.020},
+            {QStringLiteral("channels"), QVariantMap{
+                {QStringLiteral("TIM1_CH1"), QVariantMap{{QStringLiteral("channel"), QStringLiteral("TIM1_CH1")}, {QStringLiteral("idle_state"), QStringLiteral("TOGGLING")}, {QStringLiteral("frequency_hz"), 20000.0}, {QStringLiteral("duty_cycle_pct"), 42.5}, {QStringLiteral("rising_edges"), 400}, {QStringLiteral("falling_edges"), 400}}},
+                {QStringLiteral("USART3_TX"), QVariantMap{{QStringLiteral("channel"), QStringLiteral("USART3_TX")}, {QStringLiteral("idle_state"), QStringLiteral("TOGGLING")}, {QStringLiteral("frequency_hz"), 57600.0}, {QStringLiteral("duty_cycle_pct"), 68.0}, {QStringLiteral("rising_edges"), 112}, {QStringLiteral("falling_edges"), 112}}},
+                {QStringLiteral("DRV_EN"),    QVariantMap{{QStringLiteral("channel"), QStringLiteral("DRV_EN")},    {QStringLiteral("idle_state"), QStringLiteral("HIGH")},     {QStringLiteral("frequency_hz"), 0.0},     {QStringLiteral("duty_cycle_pct"), 100.0}, {QStringLiteral("rising_edges"), 0},   {QStringLiteral("falling_edges"), 0}}},
+            }},
+        }},
+    };
+    const QVariantList demoHilSuites = {
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("foc_smoke")}, {QStringLiteral("path"), QStringLiteral("hil/foc_smoke.hil.toml")}},
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("overcurrent_trip")}, {QStringLiteral("path"), QStringLiteral("hil/overcurrent_trip.hil.toml")}},
+    };
+    const QVariantMap demoHilReport{
+        {QStringLiteral("name"), QStringLiteral("FOC Smoke Regression")},
+        {QStringLiteral("passed"), true},
+        {QStringLiteral("total_tests"), 2},
+        {QStringLiteral("passed_tests"), 2},
+        {QStringLiteral("failed_tests"), 0},
+        {QStringLiteral("duration_ms"), 142.8},
+        {QStringLiteral("tests"), QVariantList{
+            QVariantMap{
+                {QStringLiteral("name"), QStringLiteral("PWM 20kHz & Deadtime Gate")},
+                {QStringLiteral("passed"), true},
+                {QStringLiteral("duration_ms"), 64.2},
+                {QStringLiteral("steps"), QVariantList{
+                    QVariantMap{{QStringLiteral("op"), QStringLiteral("assert_register")}, {QStringLiteral("passed"), true}, {QStringLiteral("message"), QStringLiteral("TIM1->CR1.CEN == 1 passed")}},
+                    QVariantMap{{QStringLiteral("op"), QStringLiteral("assert_variable")}, {QStringLiteral("passed"), true}, {QStringLiteral("message"), QStringLiteral("g_pwm_duty_pct == 42.5 passed")}},
+                }},
+                {QStringLiteral("teardown"), QVariantList{
+                    QVariantMap{{QStringLiteral("op"), QStringLiteral("halt")}, {QStringLiteral("passed"), true}, {QStringLiteral("message"), QStringLiteral("Safe-Off halted")}},
+                }},
+            },
+            QVariantMap{
+                {QStringLiteral("name"), QStringLiteral("Zero-Fault Telemetry Boot")},
+                {QStringLiteral("passed"), true},
+                {QStringLiteral("duration_ms"), 78.6},
+                {QStringLiteral("steps"), QVariantList{
+                    QVariantMap{{QStringLiteral("op"), QStringLiteral("assert_no_crash")}, {QStringLiteral("passed"), true}, {QStringLiteral("message"), QStringLiteral("No Cortex-M fault active")}},
+                    QVariantMap{{QStringLiteral("op"), QStringLiteral("assert_log")},      {QStringLiteral("passed"), true}, {QStringLiteral("message"), QStringLiteral("RTT contains MOTOR_RUN_CLOSED_LOOP")}},
+                }},
+                {QStringLiteral("teardown"), QVariantList{}},
+            },
+        }},
+    };
+    wb->setPhase6Demo(demoUsbProbes, demoCycles, demoProfile, demoWatchpoints, demoLogic, demoHilSuites, demoHilReport);
 }

@@ -17,6 +17,7 @@ public:
         TimeTextRole,
         TextRole,
         LevelRole,
+        RawHexRole,
     };
 
     struct Entry {
@@ -25,6 +26,7 @@ public:
         QString timeText;
         QString text;
         QString level; // "info" | "warn" | "error"
+        QString rawHex;
     };
 
     explicit LogModel(int maxLines = 20000, QObject *parent = nullptr);
@@ -36,7 +38,9 @@ public:
     quint64 lastSeq() const { return m_lastSeq; }
 
     Q_INVOKABLE void clear();
-    void appendEntry(quint64 seq, double timestamp, const QString &text, const QString &level = QString());
+    Q_INVOKABLE bool exportToFile(const QString &filePathOrUrl, bool asHex = false) const;
+    Q_INVOKABLE QString recentLinesText(int count = 50) const;
+    void appendEntry(quint64 seq, double timestamp, const QString &text, const QString &level = QString(), const QString &rawHex = QString());
     void appendEntries(const QList<Entry> &entries);
 
 signals:

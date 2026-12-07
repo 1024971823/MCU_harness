@@ -57,6 +57,7 @@ class AppSettings : public QObject {
     Q_PROPERTY(int pluginPanelWidth READ pluginPanelWidth WRITE setPluginPanelWidth NOTIFY pluginPanelWidthChanged)
     Q_PROPERTY(bool threadsPanelVisible READ threadsPanelVisible WRITE setThreadsPanelVisible NOTIFY threadsPanelVisibleChanged)
     Q_PROPERTY(bool showThinking READ showThinking WRITE setShowThinking NOTIFY showThinkingChanged)
+    Q_PROPERTY(QVariantList consoleMacros READ consoleMacros WRITE setConsoleMacros NOTIFY consoleMacrosChanged)
 
 public:
     explicit AppSettings(bool ephemeral = false, QObject *parent = nullptr);
@@ -195,6 +196,11 @@ public:
     bool showThinking() const { return m_showThinking; }
     Q_INVOKABLE void setShowThinking(bool value);
 
+    QVariantList consoleMacros() const { return m_consoleMacros; }
+    Q_INVOKABLE void setConsoleMacros(const QVariantList &macros);
+    Q_INVOKABLE void addConsoleMacro(const QString &label, const QString &payload, bool hexMode, bool appendCrlf);
+    Q_INVOKABLE void removeConsoleMacro(int index);
+
     Q_INVOKABLE void addRecentProject(const QString &path);
     Q_INVOKABLE void removeRecentProject(const QString &path);
     Q_INVOKABLE void clearRecentProjects();
@@ -245,6 +251,7 @@ signals:
     void pluginPanelWidthChanged();
     void threadsPanelVisibleChanged();
     void showThinkingChanged();
+    void consoleMacrosChanged();
 
 private:
     void loadFromStorage();
@@ -299,4 +306,5 @@ private:
     int m_pluginPanelWidth = 400;
     bool m_threadsPanelVisible = true;
     bool m_showThinking = true;
+    QVariantList m_consoleMacros;
 };

@@ -101,6 +101,8 @@ QVariant ConversationModel::data(const QModelIndex &index, int role) const {
     case GroupEndRole:
         return isAssistantTurnKind(e.kind) &&
                (row == m_entries.size() - 1 || !isAssistantTurnKind(m_entries.at(row + 1).kind));
+    case AttachmentsRole:
+        return e.attachments;
     default:             return {};
     }
 }
@@ -132,6 +134,7 @@ QHash<int, QByteArray> ConversationModel::roleNames() const {
         {ExpandedRole,   "expanded"},
         {GroupStartRole, "groupStart"},
         {GroupEndRole,   "groupEnd"},
+        {AttachmentsRole,"attachments"},
     };
 }
 
@@ -259,11 +262,14 @@ QString ConversationModel::plainTextAt(int row) const {
     return e.text;
 }
 
-void ConversationModel::appendUserMessage(const QString &text, const QString &timestamp) {
+void ConversationModel::appendUserMessage(const QString &text,
+                                          const QString &timestamp,
+                                          const QVariantList &attachments) {
     Entry e;
     e.kind = QStringLiteral("user");
     e.text = text;
     e.timestamp = timestamp.isEmpty() ? currentTimeString() : timestamp;
+    e.attachments = attachments;
     insertEntry(std::move(e));
 }
 
@@ -465,6 +471,12 @@ void ConversationModel::loadFromSessionMessages(const QJsonArray &messages) {
             Entry e;
             e.kind = QStringLiteral("user");
             e.text = msg.value(QStringLiteral("content")).toString();
+            const QJsonArray rawAtts = msg.value(QStringLiteral("attachments")).toArray();
+            for (const QJsonValue &av : rawAtts) {
+                if (av.isObject()) {
+                    e.attachments.append(av.toObject().toVariantMap());
+                }
+            }
             m_entries.append(std::move(e));
         } else if (role == QStringLiteral("assistant")) {
             const QString reasoning = msg.value(QStringLiteral("reasoning")).toString();

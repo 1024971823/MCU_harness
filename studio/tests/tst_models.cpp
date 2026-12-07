@@ -218,7 +218,7 @@ void TestModels::testLogModelRingAndFilter() {
         const QString txt = (i % 10 == 0)
                                 ? QStringLiteral("[ERROR] HardFault line %1").arg(i)
                                 : QStringLiteral("[INFO] Normal tick %1").arg(i);
-        batch.append({i, 1700000000.0 + static_cast<double>(i), QString(), txt, QString()});
+        batch.append({i, 1700000000.0 + static_cast<double>(i), QString(), txt, QString(), QString()});
     }
     log.appendEntries(batch);
     QCOMPARE(log.rowCount(), 100);

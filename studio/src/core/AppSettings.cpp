@@ -3,6 +3,9 @@
 
 #include <QDir>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocale>
 #include <QStyleHints>
 
@@ -18,11 +21,36 @@ QString defaultLanguageForLocale() {
 QStringList defaultEnabledPlugins() {
     return {
         QStringLiteral("probe"),
+        QStringLiteral("build"),
+        QStringLiteral("peripherals"),
         QStringLiteral("watch"),
         QStringLiteral("rtos"),
         QStringLiteral("console"),
         QStringLiteral("audit"),
         QStringLiteral("engine"),
+    };
+}
+
+QVariantList defaultConsoleMacros() {
+    return {
+        QVariantMap{
+            {QStringLiteral("label"), QStringLiteral("status")},
+            {QStringLiteral("payload"), QStringLiteral("status")},
+            {QStringLiteral("hexMode"), false},
+            {QStringLiteral("appendCrlf"), true},
+        },
+        QVariantMap{
+            {QStringLiteral("label"), QStringLiteral("help")},
+            {QStringLiteral("payload"), QStringLiteral("help")},
+            {QStringLiteral("hexMode"), false},
+            {QStringLiteral("appendCrlf"), true},
+        },
+        QVariantMap{
+            {QStringLiteral("label"), QStringLiteral("Modbus 03")},
+            {QStringLiteral("payload"), QStringLiteral("01 03 00 00 00 02 C4 0B")},
+            {QStringLiteral("hexMode"), true},
+            {QStringLiteral("appendCrlf"), false},
+        },
     };
 }
 
@@ -93,11 +121,52 @@ void AppSettings::loadFromStorage() {
     m_autoRefresh = m_settings.value(QStringLiteral("engine/autoRefresh"), true).toBool();
 
     m_enabledPlugins = m_settings.value(QStringLiteral("ui/enabledPlugins"), defaultEnabledPlugins()).toStringList();
+    const int pluginsSchema = m_settings.value(QStringLiteral("ui/pluginsSchemaVersion"), 0).toInt();
+    if (pluginsSchema < 2) {
+        bool dirty = false;
+        if (!m_enabledPlugins.contains(QStringLiteral("build"))) {
+            const int probeIdx = m_enabledPlugins.indexOf(QStringLiteral("probe"));
+            if (probeIdx >= 0) {
+                m_enabledPlugins.insert(probeIdx + 1, QStringLiteral("build"));
+            } else {
+                m_enabledPlugins.prepend(QStringLiteral("build"));
+            }
+            dirty = true;
+        }
+        if (!m_enabledPlugins.contains(QStringLiteral("peripherals"))) {
+            const int buildIdx = m_enabledPlugins.indexOf(QStringLiteral("build"));
+            const int probeIdx = m_enabledPlugins.indexOf(QStringLiteral("probe"));
+            const int insertAt = buildIdx >= 0 ? (buildIdx + 1) : (probeIdx >= 0 ? (probeIdx + 1) : 0);
+            m_enabledPlugins.insert(insertAt, QStringLiteral("peripherals"));
+            dirty = true;
+        }
+        if (dirty) {
+            saveKey(QStringLiteral("ui/enabledPlugins"), m_enabledPlugins);
+        }
+        saveKey(QStringLiteral("ui/pluginsSchemaVersion"), 2);
+    }
     m_activePlugin = m_settings.value(QStringLiteral("ui/activePlugin"), QString()).toString();
     m_pluginPanelVisible = m_settings.value(QStringLiteral("ui/pluginPanelVisible"), false).toBool();
     m_pluginPanelWidth = qBound(320, m_settings.value(QStringLiteral("ui/pluginPanelWidth"), 400).toInt(), 720);
     m_threadsPanelVisible = m_settings.value(QStringLiteral("ui/threadsPanelVisible"), true).toBool();
     m_showThinking = m_settings.value(QStringLiteral("ui/showThinking"), true).toBool();
+
+    const QString macrosJson = m_settings.value(QStringLiteral("console/macros"), QString()).toString();
+    m_consoleMacros.clear();
+    if (!macrosJson.isEmpty()) {
+        const QJsonDocument doc = QJsonDocument::fromJson(macrosJson.toUtf8());
+        if (doc.isArray()) {
+            const QJsonArray arr = doc.array();
+            for (const QJsonValue &v : arr) {
+                if (v.isObject()) {
+                    m_consoleMacros.append(v.toObject().toVariantMap());
+                }
+            }
+        }
+    }
+    if (m_consoleMacros.isEmpty()) {
+        m_consoleMacros = defaultConsoleMacros();
+    }
 }
 
 void AppSettings::saveKey(const QString &key, const QVariant &value) {
@@ -594,6 +663,42 @@ void AppSettings::resetToDefaults() {
     emit pluginPanelWidthChanged();
     emit threadsPanelVisibleChanged();
     emit showThinkingChanged();
+    emit consoleMacrosChanged();
+}
+
+void AppSettings::setConsoleMacros(const QVariantList &macros) {
+    m_consoleMacros = macros;
+    QJsonArray arr;
+    for (const QVariant &v : m_consoleMacros) {
+        arr.append(QJsonObject::fromVariantMap(v.toMap()));
+    }
+    saveKey(QStringLiteral("console/macros"), QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+    emit consoleMacrosChanged();
+}
+
+void AppSettings::addConsoleMacro(const QString &label, const QString &payload, bool hexMode, bool appendCrlf) {
+    const QString lbl = label.trimmed();
+    const QString pl = payload.trimmed();
+    if (lbl.isEmpty() || pl.isEmpty()) {
+        return;
+    }
+    QVariantList next = m_consoleMacros;
+    next.append(QVariantMap{
+        {QStringLiteral("label"), lbl},
+        {QStringLiteral("payload"), pl},
+        {QStringLiteral("hexMode"), hexMode},
+        {QStringLiteral("appendCrlf"), appendCrlf},
+    });
+    setConsoleMacros(next);
+}
+
+void AppSettings::removeConsoleMacro(int index) {
+    if (index < 0 || index >= m_consoleMacros.size()) {
+        return;
+    }
+    QVariantList next = m_consoleMacros;
+    next.removeAt(index);
+    setConsoleMacros(next);
 }
 
 void AppSettings::sync() {

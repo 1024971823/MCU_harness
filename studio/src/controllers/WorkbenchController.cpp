@@ -16,6 +16,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTimer>
@@ -32,6 +33,7 @@ QList<LogModel::Entry> parseLogEntriesArray(const QJsonArray &arr) {
         e.seq = static_cast<quint64>(obj.value(QStringLiteral("seq")).toInteger(0));
         e.timestamp = obj.value(QStringLiteral("timestamp")).toDouble(0.0);
         e.text = obj.value(QStringLiteral("text")).toString();
+        e.rawHex = obj.value(QStringLiteral("raw_hex")).toString();
         out.append(std::move(e));
     }
     return out;
@@ -46,9 +48,29 @@ bool isLocalSlashCommand(const QString &trimmed) {
     return cmd == QStringLiteral("/status") ||
            cmd == QStringLiteral("/help") ||
            cmd == QStringLiteral("/clear") ||
+           cmd == QStringLiteral("/compact") ||
+           cmd == QStringLiteral("/audit") ||
            cmd == QStringLiteral("/mode") ||
            cmd == QStringLiteral("/history") ||
            cmd == QStringLiteral("/sessions");
+}
+
+QVariantList parseChangesArray(const QJsonArray &arr) {
+    QVariantList out;
+    out.reserve(arr.size());
+    for (const QJsonValue &v : arr) {
+        const QJsonObject obj = v.toObject();
+        QVariantMap item;
+        item.insert(QStringLiteral("path"), obj.value(QStringLiteral("path")).toString());
+        item.insert(QStringLiteral("status"), obj.value(QStringLiteral("status")).toString(QStringLiteral("modified")));
+        item.insert(QStringLiteral("addedLines"), obj.value(QStringLiteral("added_lines")).toInt(0));
+        item.insert(QStringLiteral("removedLines"), obj.value(QStringLiteral("removed_lines")).toInt(0));
+        item.insert(QStringLiteral("editCount"), obj.value(QStringLiteral("edit_count")).toInt(1));
+        item.insert(QStringLiteral("lastModifiedAt"), obj.value(QStringLiteral("last_modified_at")).toDouble(0.0));
+        item.insert(QStringLiteral("diff"), obj.value(QStringLiteral("diff")).toString());
+        out.append(item);
+    }
+    return out;
 }
 
 QString normalizeApiFormat(const QString &value) {
@@ -92,7 +114,9 @@ WorkbenchController::WorkbenchController(AppSettings *settings,
     , m_rtosTasks(new RtosTaskModel(this))
     , m_rtosHazards(new RtosHazardModel(this))
     , m_audit(new AuditModel(this))
-    , m_pollTimer(new QTimer(this)) {
+    , m_pollTimer(new QTimer(this))
+    , m_elfWatcher(new QFileSystemWatcher(this))
+    , m_elfDebounce(new QTimer(this)) {
     if (m_diagnostics) {
         m_diagnostics->setEngineClient(m_engine);
     }
@@ -125,6 +149,21 @@ WorkbenchController::WorkbenchController(AppSettings *settings,
     connect(m_engine, &EngineClient::errorOccurred, this, &WorkbenchController::onEngineError);
 
     connect(m_pollTimer, &QTimer::timeout, this, &WorkbenchController::onPollTimerTick);
+
+    m_elfDebounce->setSingleShot(true);
+    m_elfDebounce->setInterval(400);
+    connect(m_elfDebounce, &QTimer::timeout, this, &WorkbenchController::checkElfWatchedChange);
+    connect(m_elfWatcher, &QFileSystemWatcher::fileChanged, this, [this](const QString &) {
+        if (!m_demoMode) {
+            m_elfDebounce->start();
+        }
+    });
+    connect(m_elfWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &) {
+        if (!m_demoMode && !m_watchedElfPath.isEmpty()) {
+            m_elfDebounce->start();
+        }
+    });
+
     updatePollingRate();
 }
 
@@ -219,6 +258,57 @@ void WorkbenchController::setAgentPhaseDemo(const QString &phase) {
     if (runningChanged) {
         emit turnRunningChanged();
     }
+}
+
+void WorkbenchController::setBuildDemo(const QVariantMap &lastBuild,
+                                       const QVariantMap &footprint,
+                                       bool elfUpdated,
+                                       const QString &elfUpdatedPath) {
+    m_lastBuild = lastBuild;
+    m_footprint = footprint;
+    m_elfUpdatedNotice = elfUpdated;
+    m_elfUpdatedPath = elfUpdatedPath;
+    emit buildStateChanged();
+    emit footprintChanged();
+    emit elfUpdatedChanged();
+}
+
+void WorkbenchController::setDiagnoseDemo(const QVariantMap &crashReport,
+                                          const QVariantMap &svdPeripherals,
+                                          const QVariantMap &svdRegisters,
+                                          const QVariantMap &peripheralDiagnosis) {
+    m_crashReport = crashReport;
+    m_svdPeripherals = svdPeripherals;
+    m_svdRegisters = svdRegisters;
+    m_peripheralDiagnosis = peripheralDiagnosis;
+    emit crashReportChanged();
+    emit svdDataChanged();
+    emit doctorReportChanged();
+}
+
+void WorkbenchController::setWorkspaceChangesDemo(const QVariantList &changes) {
+    m_workspaceChanges = changes;
+    emit workspaceChangesChanged();
+}
+
+void WorkbenchController::setPhase6Demo(const QVariantList &discoveredProbes,
+                                        const QVariantMap &cycleReport,
+                                        const QVariantMap &pcProfileReport,
+                                        const QVariantMap &watchpointReport,
+                                        const QVariantMap &logicReport,
+                                        const QVariantList &hilSuites,
+                                        const QVariantMap &hilReport) {
+    m_discoveredProbes = discoveredProbes;
+    m_cycleReport = cycleReport;
+    m_pcProfileReport = pcProfileReport;
+    m_watchpointReport = watchpointReport;
+    m_logicReport = logicReport;
+    m_hilSuites = hilSuites;
+    m_hilReport = hilReport;
+    emit discoveredProbesChanged();
+    emit traceDataChanged();
+    emit logicReportChanged();
+    emit hilDataChanged();
 }
 
 void WorkbenchController::setEngineStatus(const QString &status, const QString &error) {
@@ -371,6 +461,9 @@ void WorkbenchController::onEngineReady(const QJsonObject &data) {
     refreshSessions();
     if (!m_demoSeeded) {
         refreshSnapshot();
+        refreshWorkspaceChanges();
+        discoverProbes();
+        listHilSuites();
     }
     updatePollingRate();
 }
@@ -467,6 +560,10 @@ void WorkbenchController::onEngineEvent(const QString &kind, quint64 seq, double
             m_turnRunning = false;
             emit turnRunningChanged();
             updatePollingRate();
+        }
+    } else if (kind == QStringLiteral("workspace_changes_updated")) {
+        if (!m_demoSeeded) {
+            refreshWorkspaceChanges();
         }
     }
 }
@@ -625,11 +722,17 @@ void WorkbenchController::applyTelemetrySnapshot(const QJsonObject &snap) {
     targetMap.insert(QStringLiteral("buildSystem"), tel.value(QStringLiteral("build_system")).toString());
     targetMap.insert(QStringLiteral("elfPath"), elfObj.value(QStringLiteral("path")).toString());
     targetMap.insert(QStringLiteral("elfExists"), elfObj.value(QStringLiteral("exists")).toBool(false));
+    targetMap.insert(QStringLiteral("elfSizeBytes"), elfObj.value(QStringLiteral("size_bytes")).toInteger(0));
+    targetMap.insert(QStringLiteral("elfStale"), elfObj.value(QStringLiteral("stale")).toBool(false));
     targetMap.insert(QStringLiteral("svdPath"), svdObj.value(QStringLiteral("path")).toString());
     targetMap.insert(QStringLiteral("svdExists"), svdObj.value(QStringLiteral("exists")).toBool(false));
     targetMap.insert(QStringLiteral("iocPath"), iocObj.value(QStringLiteral("path")).toString());
     targetMap.insert(QStringLiteral("iocExists"), iocObj.value(QStringLiteral("exists")).toBool(false));
     m_target = targetMap;
+
+    if (!m_demoMode) {
+        syncElfWatcher(targetMap.value(QStringLiteral("elfPath")).toString());
+    }
 
     const QJsonObject probeObj = tel.value(QStringLiteral("probe")).toObject();
     QVariantMap probeMap;
@@ -642,7 +745,14 @@ void WorkbenchController::applyTelemetrySnapshot(const QJsonObject &snap) {
     probeMap.insert(QStringLiteral("interface"), probeObj.value(QStringLiteral("interface")).toString());
     probeMap.insert(QStringLiteral("serialNo"), probeObj.value(QStringLiteral("serial_no")).toString());
     probeMap.insert(QStringLiteral("error"), probeObj.value(QStringLiteral("error")).toString());
+    probeMap.insert(QStringLiteral("faultActive"), probeObj.value(QStringLiteral("fault_active")).toBool(false));
+    probeMap.insert(QStringLiteral("ipsr"), probeObj.value(QStringLiteral("ipsr")).toInt(0));
+    probeMap.insert(QStringLiteral("exceptionName"), probeObj.value(QStringLiteral("exception_name")).toString());
     m_probe = probeMap;
+
+    if (!m_demoMode && targetMap.value(QStringLiteral("svdExists")).toBool() && m_svdPeripherals.isEmpty() && !m_svdLoading) {
+        loadSvdPeripherals();
+    }
 
     const QJsonObject tlogs = tel.value(QStringLiteral("logs")).toObject();
     const QJsonObject rttTel = tlogs.value(QStringLiteral("rtt")).toObject();
@@ -722,9 +832,9 @@ void WorkbenchController::applyTelemetrySnapshot(const QJsonObject &snap) {
     emit telemetryChanged();
 }
 
-void WorkbenchController::sendMessage(const QString &text) {
+void WorkbenchController::sendMessage(const QString &text, const QVariantList &attachments) {
     const QString trimmed = text.trimmed();
-    if (trimmed.isEmpty() || m_turnRunning) {
+    if ((trimmed.isEmpty() && attachments.isEmpty()) || m_turnRunning) {
         return;
     }
     if (m_engine->isRunning() && !m_llmConfigured && !isLocalSlashCommand(trimmed)) {
@@ -733,7 +843,9 @@ void WorkbenchController::sendMessage(const QString &text) {
     }
     m_demoSeeded = false;
     m_lastUserText = trimmed;
-    m_conversation->appendUserMessage(trimmed);
+    m_lastUserAttachments = attachments;
+    const QString displayText = trimmed.isEmpty() ? tr("[Attached image(s)]") : trimmed;
+    m_conversation->appendUserMessage(displayText, QString(), attachments);
 
     if (!m_engine->isRunning()) {
         m_conversation->addNotice(QStringLiteral("error"), tr("Backend engine is not running."));
@@ -751,6 +863,27 @@ void WorkbenchController::sendMessage(const QString &text) {
 
     QJsonObject params;
     params.insert(QStringLiteral("message"), trimmed);
+    if (!attachments.isEmpty()) {
+        QJsonArray attArr;
+        for (const QVariant &v : attachments) {
+            const QVariantMap m = v.toMap();
+            const QString b64 = m.value(QStringLiteral("data_base64")).toString();
+            if (b64.isEmpty()) {
+                continue;
+            }
+            QJsonObject attObj;
+            attObj.insert(QStringLiteral("name"), m.value(QStringLiteral("name"), QStringLiteral("image.png")).toString());
+            attObj.insert(QStringLiteral("mime_type"), m.value(QStringLiteral("mime_type"), QStringLiteral("image/png")).toString());
+            attObj.insert(QStringLiteral("data_base64"), b64);
+            if (m.contains(QStringLiteral("size_bytes"))) {
+                attObj.insert(QStringLiteral("size_bytes"), m.value(QStringLiteral("size_bytes")).toLongLong());
+            }
+            attArr.append(attObj);
+        }
+        if (!attArr.isEmpty()) {
+            params.insert(QStringLiteral("attachments"), attArr);
+        }
+    }
     m_engine->sendRequest(QStringLiteral("chat"), params, [this](bool ok, const QJsonObject &, const QString &err) {
         if (!ok) {
             m_conversation->finishReasoning();
@@ -769,9 +902,151 @@ void WorkbenchController::sendMessage(const QString &text) {
 }
 
 void WorkbenchController::retryLastTurn() {
-    if (!m_lastUserText.isEmpty() && !m_turnRunning) {
-        sendMessage(m_lastUserText);
+    if ((!m_lastUserText.isEmpty() || !m_lastUserAttachments.isEmpty()) && !m_turnRunning) {
+        sendMessage(m_lastUserText, m_lastUserAttachments);
     }
+}
+
+void WorkbenchController::requestContextSuggestions(const QString &query) {
+    const QString cleanQ = query.trimmed();
+    if (m_demoMode || !m_engine->isRunning()) {
+        const QString ql = cleanQ.toLower();
+        const QVariantList sample = {
+            QVariantMap{{QStringLiteral("token"), QStringLiteral("@rtos")}, {QStringLiteral("kind"), QStringLiteral("builtin")}, {QStringLiteral("label"), tr("RTOS Tasks & Stacks")}, {QStringLiteral("detail"), tr("Live RTOS task states & stack watermarks")}},
+            QVariantMap{{QStringLiteral("token"), QStringLiteral("@rtt")}, {QStringLiteral("kind"), QStringLiteral("builtin")}, {QStringLiteral("label"), tr("RTT Recent Logs")}, {QStringLiteral("detail"), tr("Attach latest 40 RTT lines")}},
+            QVariantMap{{QStringLiteral("token"), QStringLiteral("@uart")}, {QStringLiteral("kind"), QStringLiteral("builtin")}, {QStringLiteral("label"), tr("UART Recent Logs")}, {QStringLiteral("detail"), tr("Attach latest 40 UART lines")}},
+            QVariantMap{{QStringLiteral("token"), QStringLiteral("@fault")}, {QStringLiteral("kind"), QStringLiteral("builtin")}, {QStringLiteral("label"), tr("SCB Fault Registers")}, {QStringLiteral("detail"), tr("Attach Cortex-M ICSR/CFSR/HFSR registers")}},
+            QVariantMap{{QStringLiteral("token"), QStringLiteral("@file:Core/Src/main.c")}, {QStringLiteral("kind"), QStringLiteral("file")}, {QStringLiteral("label"), QStringLiteral("main.c")}, {QStringLiteral("detail"), QStringLiteral("Core/Src/main.c")}},
+            QVariantMap{{QStringLiteral("token"), QStringLiteral("@file:Core/Src/usart.c")}, {QStringLiteral("kind"), QStringLiteral("file")}, {QStringLiteral("label"), QStringLiteral("usart.c")}, {QStringLiteral("detail"), QStringLiteral("Core/Src/usart.c")}},
+            QVariantMap{{QStringLiteral("token"), QStringLiteral("@symbol:g_foc_iq_ma")}, {QStringLiteral("kind"), QStringLiteral("symbol")}, {QStringLiteral("label"), QStringLiteral("g_foc_iq_ma")}, {QStringLiteral("detail"), QStringLiteral("int32_t @ 0x20000410")}},
+        };
+        QVariantList filtered;
+        for (const QVariant &itemVar : sample) {
+            const QVariantMap item = itemVar.toMap();
+            if (ql.isEmpty() ||
+                item.value(QStringLiteral("token")).toString().toLower().contains(ql) ||
+                item.value(QStringLiteral("label")).toString().toLower().contains(ql)) {
+                filtered.append(item);
+            }
+        }
+        m_contextSuggestions = filtered;
+        emit contextSuggestionsChanged();
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("query"), cleanQ);
+    params.insert(QStringLiteral("kind"), QStringLiteral("all"));
+    params.insert(QStringLiteral("limit"), 14);
+    m_engine->sendRequest(QStringLiteral("context_suggest"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        if (!ok) {
+            return;
+        }
+        QVariantList list;
+        const QJsonArray items = res.value(QStringLiteral("items")).toArray();
+        list.reserve(items.size());
+        for (const QJsonValue &v : items) {
+            if (v.isObject()) {
+                list.append(v.toObject().toVariantMap());
+            }
+        }
+        m_contextSuggestions = list;
+        emit contextSuggestionsChanged();
+    });
+}
+
+void WorkbenchController::clearContextSuggestions() {
+    if (!m_contextSuggestions.isEmpty()) {
+        m_contextSuggestions.clear();
+        emit contextSuggestionsChanged();
+    }
+}
+
+void WorkbenchController::refreshWorkspaceChanges() {
+    if (!m_engine->isRunning()) {
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("list"));
+    m_engine->sendRequest(QStringLiteral("changes"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        if (ok) {
+            m_workspaceChanges = parseChangesArray(res.value(QStringLiteral("changes")).toArray());
+            emit workspaceChangesChanged();
+        }
+    });
+}
+
+void WorkbenchController::revertWorkspaceChange(const QString &relPath) {
+    const QString cleanPath = relPath.trimmed();
+    if (cleanPath.isEmpty()) {
+        return;
+    }
+    if (m_demoMode || !m_engine->isRunning()) {
+        for (int i = 0; i < m_workspaceChanges.size(); ++i) {
+            if (m_workspaceChanges.at(i).toMap().value(QStringLiteral("path")).toString() == cleanPath) {
+                m_workspaceChanges.removeAt(i);
+                emit workspaceChangesChanged();
+                emit workspaceChangeReverted(cleanPath, true, tr("Reverted %1").arg(cleanPath));
+                return;
+            }
+        }
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("revert"));
+    params.insert(QStringLiteral("path"), cleanPath);
+    m_engine->sendRequest(QStringLiteral("changes"), params, [this, cleanPath](bool ok, const QJsonObject &, const QString &err) {
+        refreshWorkspaceChanges();
+        if (ok) {
+            emit workspaceChangeReverted(cleanPath, true, tr("Reverted %1").arg(cleanPath));
+        } else {
+            emit workspaceChangeReverted(cleanPath, false, err.isEmpty() ? tr("Failed to revert %1").arg(cleanPath) : err);
+        }
+    });
+}
+
+void WorkbenchController::revertAllWorkspaceChanges() {
+    if (m_demoMode || !m_engine->isRunning()) {
+        const int prev = m_workspaceChanges.size();
+        m_workspaceChanges.clear();
+        emit workspaceChangesChanged();
+        emit workspaceChangeReverted(QString(), true, tr("Reverted %1 modified file(s)").arg(prev));
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("revert_all"));
+    m_engine->sendRequest(QStringLiteral("changes"), params, [this](bool ok, const QJsonObject &res, const QString &err) {
+        refreshWorkspaceChanges();
+        const int cnt = res.value(QStringLiteral("count")).toInt(0);
+        if (ok) {
+            emit workspaceChangeReverted(QString(), true, tr("Reverted %1 modified file(s)").arg(cnt));
+        } else {
+            emit workspaceChangeReverted(QString(), false, err.isEmpty() ? tr("Failed to revert changes") : err);
+        }
+    });
+}
+
+void WorkbenchController::compactConversation() {
+    if (m_demoMode || !m_engine->isRunning()) {
+        const int cnt = m_conversation->rowCount();
+        m_conversation->addNotice(QStringLiteral("info"), tr("Context compacted (demo preview: %1 items)").arg(cnt));
+        emit conversationCompacted(true, cnt, cnt);
+        return;
+    }
+    m_engine->sendRequest(QStringLiteral("compact"), QJsonObject(), [this](bool ok, const QJsonObject &res, const QString &err) {
+        if (!ok) {
+            m_conversation->addNotice(QStringLiteral("error"), err.isEmpty() ? tr("Failed to compact conversation") : err);
+            return;
+        }
+        const bool compacted = res.value(QStringLiteral("compacted")).toBool(false);
+        const int prevCount = res.value(QStringLiteral("previous_count")).toInt(0);
+        const int newCount = res.value(QStringLiteral("message_count")).toInt(0);
+        m_conversation->addNotice(
+            QStringLiteral("info"),
+            compacted
+                ? tr("Conversation context compacted (%1 -> %2 messages)").arg(prevCount).arg(newCount)
+                : tr("Conversation is already compact (%1 messages)").arg(newCount));
+        emit conversationCompacted(compacted, prevCount, newCount);
+    });
 }
 
 void WorkbenchController::abortTurn() {
@@ -838,6 +1113,34 @@ void WorkbenchController::openProject(const QString &pathOrUrl) {
         m_settings->addRecentProject(path);
     }
     m_target.insert(QStringLiteral("projectDir"), path);
+    m_target.insert(QStringLiteral("elfPath"), QString());
+    m_target.insert(QStringLiteral("elfExists"), false);
+    m_lastBuild.clear();
+    m_footprint.clear();
+    m_crashReport.clear();
+    m_svdPeripherals.clear();
+    m_svdRegisters.clear();
+    m_peripheralDiagnosis.clear();
+    m_cycleReport.clear();
+    m_pcProfileReport.clear();
+    m_watchpointReport.clear();
+    m_logicReport.clear();
+    m_hilSuites.clear();
+    m_hilReport.clear();
+    syncElfWatcher(QString());
+    if (m_elfUpdatedNotice || !m_elfUpdatedPath.isEmpty()) {
+        m_elfUpdatedNotice = false;
+        m_elfUpdatedPath.clear();
+        emit elfUpdatedChanged();
+    }
+    emit buildStateChanged();
+    emit footprintChanged();
+    emit crashReportChanged();
+    emit svdDataChanged();
+    emit doctorReportChanged();
+    emit traceDataChanged();
+    emit logicReportChanged();
+    emit hilDataChanged();
     emit telemetryChanged();
 
     if (m_engine->isRunning()) {
@@ -847,6 +1150,7 @@ void WorkbenchController::openProject(const QString &pathOrUrl) {
             if (ok) {
                 refreshSnapshot();
                 refreshSessions();
+                listHilSuites();
             }
         });
     }
@@ -856,6 +1160,10 @@ void WorkbenchController::newSession() {
     if (!m_engine->isRunning()) {
         m_conversation->clear();
         setTokenUsageText(QString());
+        if (!m_workspaceChanges.isEmpty()) {
+            m_workspaceChanges.clear();
+            emit workspaceChangesChanged();
+        }
         return;
     }
     QJsonObject params;
@@ -870,6 +1178,10 @@ void WorkbenchController::newSession() {
         }
         m_conversation->clear();
         setTokenUsageText(QString());
+        if (!m_workspaceChanges.isEmpty()) {
+            m_workspaceChanges.clear();
+            emit workspaceChangesChanged();
+        }
         if (m_turnRunning) {
             m_turnRunning = false;
             emit turnRunningChanged();
@@ -1118,9 +1430,121 @@ void WorkbenchController::clearWatch() {
     }
 }
 
-void WorkbenchController::probeConnect(const QString &backend, const QString &device) {
+void WorkbenchController::clearWatchSuggestions() {
+    if (!m_watchSuggestions.isEmpty()) {
+        m_watchSuggestions.clear();
+        emit watchSuggestionsChanged();
+    }
+}
+
+void WorkbenchController::searchWatchSymbols(const QString &query) {
+    const QString q = query.trimmed();
+    if (m_demoMode) {
+        static const QList<QVariantMap> kDemoSyms = {
+            {{QStringLiteral("expr"), QStringLiteral("g_foc_iq_ma")}, {QStringLiteral("type_name"), QStringLiteral("int32_t")}, {QStringLiteral("address_hex"), QStringLiteral("0x20000410")}, {QStringLiteral("kind"), QStringLiteral("int")}},
+            {{QStringLiteral("expr"), QStringLiteral("g_pwm_duty_pct")}, {QStringLiteral("type_name"), QStringLiteral("float")}, {QStringLiteral("address_hex"), QStringLiteral("0x20000418")}, {QStringLiteral("kind"), QStringLiteral("float")}},
+            {{QStringLiteral("expr"), QStringLiteral("g_vbus_mv")}, {QStringLiteral("type_name"), QStringLiteral("uint32_t")}, {QStringLiteral("address_hex"), QStringLiteral("0x20000420")}, {QStringLiteral("kind"), QStringLiteral("int")}},
+            {{QStringLiteral("expr"), QStringLiteral("g_foc_ctrl")}, {QStringLiteral("type_name"), QStringLiteral("struct FocCtrl")}, {QStringLiteral("address_hex"), QStringLiteral("0x20000800")}, {QStringLiteral("kind"), QStringLiteral("struct")}},
+        };
+        QVariantList filtered;
+        for (const QVariantMap &item : kDemoSyms) {
+            if (q.isEmpty() || item.value(QStringLiteral("expr")).toString().contains(q, Qt::CaseInsensitive)) {
+                filtered.append(item);
+            }
+        }
+        m_watchSuggestions = filtered;
+        emit watchSuggestionsChanged();
+        return;
+    }
+
+    if (!m_engine->isRunning()) {
+        clearWatchSuggestions();
+        return;
+    }
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("search"));
+    params.insert(QStringLiteral("query"), q);
+    params.insert(QStringLiteral("limit"), 18);
+
+    m_engine->sendRequest(QStringLiteral("watch"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        if (ok) {
+            QVariantList next;
+            const QJsonArray arr = res.value(QStringLiteral("symbols")).toArray();
+            for (const QJsonValue &v : arr) {
+                next.append(v.toObject().toVariantMap());
+            }
+            m_watchSuggestions = next;
+        } else {
+            m_watchSuggestions.clear();
+        }
+        emit watchSuggestionsChanged();
+    });
+}
+
+void WorkbenchController::writeWatchValue(const QString &expr, const QString &newValue) {
+    const QString cleanExpr = expr.trimmed();
+    const QString cleanVal = newValue.trimmed();
+    if (cleanExpr.isEmpty() || cleanVal.isEmpty() || m_watchWriting) {
+        return;
+    }
+    if (m_demoMode) {
+        emit watchWriteFinished(cleanExpr, true, tr("Wrote %1 = %2 (demo)").arg(cleanExpr, cleanVal));
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        emit watchWriteFinished(cleanExpr, false, tr("Backend engine is offline."));
+        return;
+    }
+
+    m_watchWriting = true;
+    emit watchWritingChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("write"));
+    params.insert(QStringLiteral("expression"), cleanExpr);
+    params.insert(QStringLiteral("value"), cleanVal);
+    if (m_settings && !m_settings->probeBackend().isEmpty()) {
+        params.insert(QStringLiteral("backend"), m_settings->probeBackend());
+    }
+    const QString dev = m_target.value(QStringLiteral("device")).toString();
+    if (!dev.isEmpty()) {
+        params.insert(QStringLiteral("device"), dev);
+    }
+
+    m_engine->sendRequest(
+        QStringLiteral("watch"),
+        params,
+        [this, cleanExpr, cleanVal](bool ok, const QJsonObject &res, const QString &err) {
+            m_watchWriting = false;
+            emit watchWritingChanged();
+            if (ok) {
+                const QString rb = res.value(QStringLiteral("readback")).toObject().value(QStringLiteral("display")).toString(cleanVal);
+                const QString msg = tr("Updated %1 = %2").arg(cleanExpr, rb);
+                m_engineLogs->appendEntry(
+                    0,
+                    static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                    QStringLiteral("[watch] ") + msg,
+                    QStringLiteral("info"));
+                emit watchWriteFinished(cleanExpr, true, msg);
+                refreshSnapshot();
+            } else {
+                const QString msg = err.isEmpty() ? tr("Failed to write %1").arg(cleanExpr) : err;
+                m_engineLogs->appendEntry(
+                    0,
+                    static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                    QStringLiteral("[watch] ") + msg,
+                    QStringLiteral("error"));
+                emit watchWriteFinished(cleanExpr, false, msg);
+            }
+        },
+        30000);
+}
+
+void WorkbenchController::probeConnect(const QString &backend, const QString &device, const QString &serialNo) {
     const QString reqBackend = backend.trimmed().toLower();
     const QString reqDevice = device.trimmed();
+    const QString reqSerial = serialNo.trimmed();
     if (!reqBackend.isEmpty() && m_settings) {
         m_settings->setProbeBackend(reqBackend);
     }
@@ -1139,6 +1563,9 @@ void WorkbenchController::probeConnect(const QString &backend, const QString &de
     }
     if (!reqDevice.isEmpty()) {
         params.insert(QStringLiteral("device"), reqDevice);
+    }
+    if (!reqSerial.isEmpty()) {
+        params.insert(QStringLiteral("serial_no"), reqSerial);
     }
     m_engine->sendRequest(QStringLiteral("probe"), params, [this, reqBackend, reqDevice](bool ok, const QJsonObject &res, const QString &err) {
         if (ok) {
@@ -1330,6 +1757,12 @@ void WorkbenchController::probeFlash(const QString &firmwarePath,
                                         .arg(kb, 0, 'f', 1)
                                         .arg(dur, 0, 'f', 2);
                 m_probe.insert(QStringLiteral("error"), QString());
+                const QString targetElf = fw.isEmpty() ? m_watchedElfPath : fw;
+                refreshElfBaseline(targetElf);
+                if (m_elfUpdatedNotice) {
+                    m_elfUpdatedNotice = false;
+                    emit elfUpdatedChanged();
+                }
                 m_engineLogs->appendEntry(
                     0,
                     static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
@@ -1353,6 +1786,847 @@ void WorkbenchController::probeFlash(const QString &firmwarePath,
             }
         },
         120000);
+}
+
+void WorkbenchController::runBuild(bool clean, bool flashAfter, const QString &target) {
+    if (m_building || (flashAfter && m_flashing)) {
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        const QString msg = tr("Backend engine is offline.");
+        m_lastBuild.insert(QStringLiteral("success"), false);
+        m_lastBuild.insert(QStringLiteral("message"), msg);
+        emit buildStateChanged();
+        emit buildFinished(false, msg);
+        return;
+    }
+
+    m_building = true;
+    if (flashAfter) {
+        m_flashing = true;
+        emit probeFlashingChanged();
+    }
+    emit buildStateChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"),
+                  flashAfter ? QStringLiteral("build_and_flash") : QStringLiteral("run"));
+    params.insert(QStringLiteral("clean"), clean);
+    if (!target.trimmed().isEmpty()) {
+        params.insert(QStringLiteral("target"), target.trimmed());
+    }
+    if (flashAfter) {
+        if (m_settings && !m_settings->probeBackend().isEmpty()) {
+            params.insert(QStringLiteral("backend"), m_settings->probeBackend());
+        }
+        const QString dev = m_target.value(QStringLiteral("device")).toString();
+        if (!dev.isEmpty()) {
+            params.insert(QStringLiteral("device"), dev);
+        }
+        params.insert(QStringLiteral("verify"), true);
+        params.insert(QStringLiteral("reset_after"), true);
+        params.insert(QStringLiteral("run_after"), true);
+    }
+
+    m_engine->sendRequest(
+        QStringLiteral("build"),
+        params,
+        [this, flashAfter](bool ok, const QJsonObject &res, const QString &err) {
+            m_building = false;
+            if (flashAfter) {
+                m_flashing = false;
+                emit probeFlashingChanged();
+            }
+
+            if (ok) {
+                m_lastBuild = res.toVariantMap();
+                const bool buildOk = res.value(QStringLiteral("success")).toBool(false);
+                const double dur = res.value(QStringLiteral("duration_s")).toDouble(0.0);
+                const int errCount = res.value(QStringLiteral("total_errors")).toInt(0);
+                const int warnCount = res.value(QStringLiteral("total_warnings")).toInt(0);
+                QString summary;
+                if (buildOk) {
+                    if (flashAfter && res.contains(QStringLiteral("flash"))) {
+                        const QJsonObject fl = res.value(QStringLiteral("flash")).toObject();
+                        const QString fw = fl.value(QStringLiteral("firmware_path")).toString();
+                        const QString fwName = fw.isEmpty() ? tr("firmware") : QFileInfo(fw).fileName();
+                        summary = tr("Built & flashed %1 (%2s)")
+                                      .arg(fwName)
+                                      .arg(dur, 0, 'f', 1);
+                    } else {
+                        summary = tr("Build succeeded in %1s (%2 warnings)")
+                                      .arg(dur, 0, 'f', 1)
+                                      .arg(warnCount);
+                    }
+                } else {
+                    const QString note = res.value(QStringLiteral("message")).toString();
+                    summary = !note.isEmpty()
+                                  ? note
+                                  : tr("Build failed (%1 errors, %2 warnings)")
+                                        .arg(errCount)
+                                        .arg(warnCount);
+                }
+
+                m_engineLogs->appendEntry(
+                    0,
+                    static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                    QStringLiteral("[build] ") + summary,
+                    buildOk ? QStringLiteral("info") : QStringLiteral("error"));
+
+                const QString curElf = m_target.value(QStringLiteral("elfPath")).toString();
+                if (buildOk) {
+                    refreshElfBaseline(curElf);
+                    if (flashAfter) {
+                        if (m_elfUpdatedNotice) {
+                            m_elfUpdatedNotice = false;
+                            emit elfUpdatedChanged();
+                        }
+                    } else if (!curElf.isEmpty() && QFileInfo::exists(curElf)) {
+                        m_elfUpdatedNotice = true;
+                        m_elfUpdatedPath = curElf;
+                        emit elfUpdatedChanged();
+                    }
+                    refreshFootprint();
+                    refreshSnapshot();
+                    if (flashAfter) {
+                        QTimer::singleShot(600, this, &WorkbenchController::refreshSnapshot);
+                    }
+                }
+                emit buildStateChanged();
+                emit buildFinished(buildOk, summary);
+            } else {
+                const QString msg = err.isEmpty() ? tr("Build request failed") : err;
+                m_lastBuild.insert(QStringLiteral("success"), false);
+                m_lastBuild.insert(QStringLiteral("message"), msg);
+                m_engineLogs->appendEntry(
+                    0,
+                    static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                    QStringLiteral("[build] ") + msg,
+                    QStringLiteral("error"));
+                emit buildStateChanged();
+                emit buildFinished(false, msg);
+            }
+        },
+        300000);
+}
+
+void WorkbenchController::refreshFootprint() {
+    if (m_footprintLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit footprintChanged();
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        return;
+    }
+    m_footprintLoading = true;
+    emit footprintChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("footprint"));
+    params.insert(QStringLiteral("top_n"), 12);
+
+    m_engine->sendRequest(
+        QStringLiteral("build"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            m_footprintLoading = false;
+            if (ok) {
+                m_footprint = res.toVariantMap();
+            } else if (!err.isEmpty()) {
+                QVariantMap errMap;
+                errMap.insert(QStringLiteral("error"), err);
+                m_footprint = errMap;
+            }
+            emit footprintChanged();
+        },
+        30000);
+}
+
+void WorkbenchController::dismissElfNotice() {
+    if (!m_elfUpdatedNotice) {
+        return;
+    }
+    m_elfUpdatedNotice = false;
+    emit elfUpdatedChanged();
+}
+
+void WorkbenchController::refreshElfBaseline(const QString &elfPath) {
+    const QString cleaned = elfPath.trimmed();
+    if (cleaned.isEmpty()) {
+        m_lastKnownElfMtimeMs = -1;
+        m_lastKnownElfSize = -1;
+        return;
+    }
+    const QFileInfo fi(cleaned);
+    if (fi.exists() && fi.isFile()) {
+        m_lastKnownElfMtimeMs = fi.lastModified().toMSecsSinceEpoch();
+        m_lastKnownElfSize = fi.size();
+    } else {
+        m_lastKnownElfMtimeMs = -1;
+        m_lastKnownElfSize = -1;
+    }
+}
+
+void WorkbenchController::syncElfWatcher(const QString &elfPath) {
+    const QString cleaned = elfPath.trimmed();
+    if (cleaned == m_watchedElfPath) {
+        if (!cleaned.isEmpty() && QFileInfo::exists(cleaned) && !m_elfWatcher->files().contains(cleaned)) {
+            m_elfWatcher->addPath(cleaned);
+        }
+        return;
+    }
+
+    const QStringList oldFiles = m_elfWatcher->files();
+    if (!oldFiles.isEmpty()) {
+        m_elfWatcher->removePaths(oldFiles);
+    }
+    const QStringList oldDirs = m_elfWatcher->directories();
+    if (!oldDirs.isEmpty()) {
+        m_elfWatcher->removePaths(oldDirs);
+    }
+
+    m_watchedElfPath = cleaned;
+    refreshElfBaseline(cleaned);
+
+    if (cleaned.isEmpty()) {
+        return;
+    }
+
+    const QFileInfo fi(cleaned);
+    const QString parentDir = fi.absolutePath();
+    if (!parentDir.isEmpty() && QFileInfo::exists(parentDir)) {
+        m_elfWatcher->addPath(parentDir);
+    }
+    if (fi.exists() && fi.isFile()) {
+        m_elfWatcher->addPath(cleaned);
+        if (m_footprint.isEmpty() && m_engine->isRunning()) {
+            refreshFootprint();
+        }
+    }
+}
+
+void WorkbenchController::checkElfWatchedChange() {
+    if (m_watchedElfPath.isEmpty()) {
+        return;
+    }
+    const QFileInfo fi(m_watchedElfPath);
+    if (!fi.exists() || !fi.isFile()) {
+        return;
+    }
+    if (!m_elfWatcher->files().contains(m_watchedElfPath)) {
+        m_elfWatcher->addPath(m_watchedElfPath);
+    }
+
+    const qint64 curMtime = fi.lastModified().toMSecsSinceEpoch();
+    const qint64 curSize = fi.size();
+    if (curMtime == m_lastKnownElfMtimeMs && curSize == m_lastKnownElfSize) {
+        return;
+    }
+
+    m_lastKnownElfMtimeMs = curMtime;
+    m_lastKnownElfSize = curSize;
+
+    if (m_flashing || m_building) {
+        return;
+    }
+
+    m_elfUpdatedPath = m_watchedElfPath;
+    m_elfUpdatedNotice = true;
+    emit elfUpdatedChanged();
+    emit elfArtifactUpdated(m_watchedElfPath);
+    refreshFootprint();
+    refreshSnapshot();
+}
+
+void WorkbenchController::runCrashDiagnosis(bool keepHalted) {
+    if (m_crashLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit crashReportChanged();
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        const QString msg = tr("Backend engine is offline.");
+        m_crashReport = QVariantMap{{QStringLiteral("error"), msg}};
+        emit crashReportChanged();
+        emit diagnoseFinished(QStringLiteral("crash"), false, msg);
+        return;
+    }
+
+    m_crashLoading = true;
+    emit crashReportChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("crash"));
+    params.insert(QStringLiteral("keep_halted"), keepHalted);
+    if (m_settings && !m_settings->probeBackend().isEmpty()) {
+        params.insert(QStringLiteral("backend"), m_settings->probeBackend());
+    }
+    const QString dev = m_target.value(QStringLiteral("device")).toString();
+    if (!dev.isEmpty()) {
+        params.insert(QStringLiteral("device"), dev);
+    }
+
+    m_engine->sendRequest(
+        QStringLiteral("diagnose"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            m_crashLoading = false;
+            if (ok) {
+                m_crashReport = res.toVariantMap();
+                const QString summary = res.value(QStringLiteral("summary")).toString();
+                m_engineLogs->appendEntry(
+                    0,
+                    static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                    QStringLiteral("[crash] ") + (summary.isEmpty() ? tr("Crash diagnosis completed") : summary),
+                    res.value(QStringLiteral("fault_detected")).toBool() ? QStringLiteral("warn") : QStringLiteral("info"));
+                emit crashReportChanged();
+                emit diagnoseFinished(QStringLiteral("crash"), true,
+                                      summary.isEmpty() ? tr("Crash diagnosis completed") : summary);
+                refreshSnapshot();
+            } else {
+                const QString msg = err.isEmpty() ? tr("Crash diagnosis failed") : err;
+                m_crashReport = QVariantMap{{QStringLiteral("error"), msg}};
+                m_engineLogs->appendEntry(
+                    0,
+                    static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                    QStringLiteral("[crash] ") + msg,
+                    QStringLiteral("error"));
+                emit crashReportChanged();
+                emit diagnoseFinished(QStringLiteral("crash"), false, msg);
+            }
+        },
+        30000);
+}
+
+void WorkbenchController::loadSvdPeripherals() {
+    if (m_svdLoading || m_demoMode || !m_engine->isRunning()) {
+        return;
+    }
+    m_svdLoading = true;
+    emit svdDataChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("svd_peripherals"));
+
+    m_engine->sendRequest(
+        QStringLiteral("diagnose"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            m_svdLoading = false;
+            if (ok) {
+                m_svdPeripherals = res.toVariantMap();
+            } else {
+                m_svdPeripherals = QVariantMap{{QStringLiteral("error"), err.isEmpty() ? tr("Failed to load SVD") : err}};
+            }
+            emit svdDataChanged();
+        },
+        30000);
+}
+
+void WorkbenchController::readSvdPeripheral(const QString &peripheralName) {
+    const QString clean = peripheralName.trimmed();
+    if (clean.isEmpty() || m_svdLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit svdDataChanged();
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        const QString msg = tr("Backend engine is offline.");
+        m_svdRegisters = QVariantMap{{QStringLiteral("error"), msg}};
+        emit svdDataChanged();
+        emit diagnoseFinished(QStringLiteral("svd_read"), false, msg);
+        return;
+    }
+
+    m_svdLoading = true;
+    emit svdDataChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("svd_read"));
+    params.insert(QStringLiteral("peripheral"), clean);
+    if (m_settings && !m_settings->probeBackend().isEmpty()) {
+        params.insert(QStringLiteral("backend"), m_settings->probeBackend());
+    }
+    const QString dev = m_target.value(QStringLiteral("device")).toString();
+    if (!dev.isEmpty()) {
+        params.insert(QStringLiteral("device"), dev);
+    }
+
+    m_engine->sendRequest(
+        QStringLiteral("diagnose"),
+        params,
+        [this, clean](bool ok, const QJsonObject &res, const QString &err) {
+            m_svdLoading = false;
+            if (ok) {
+                m_svdRegisters = res.toVariantMap();
+                emit svdDataChanged();
+            } else {
+                const QString msg = err.isEmpty() ? tr("Failed to read %1").arg(clean) : err;
+                m_svdRegisters = QVariantMap{{QStringLiteral("error"), msg}, {QStringLiteral("peripheral"), clean}};
+                emit svdDataChanged();
+                emit diagnoseFinished(QStringLiteral("svd_read"), false, msg);
+            }
+        },
+        30000);
+}
+
+void WorkbenchController::runPeripheralDoctor(const QString &peripheralName) {
+    const QString clean = peripheralName.trimmed();
+    if (clean.isEmpty() || m_doctorLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit doctorReportChanged();
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        const QString msg = tr("Backend engine is offline.");
+        m_peripheralDiagnosis = QVariantMap{{QStringLiteral("error"), msg}};
+        emit doctorReportChanged();
+        emit diagnoseFinished(QStringLiteral("peripheral_doctor"), false, msg);
+        return;
+    }
+
+    m_doctorLoading = true;
+    emit doctorReportChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("peripheral_doctor"));
+    params.insert(QStringLiteral("peripheral"), clean);
+    if (m_settings && !m_settings->probeBackend().isEmpty()) {
+        params.insert(QStringLiteral("backend"), m_settings->probeBackend());
+    }
+    const QString dev = m_target.value(QStringLiteral("device")).toString();
+    if (!dev.isEmpty()) {
+        params.insert(QStringLiteral("device"), dev);
+    }
+
+    m_engine->sendRequest(
+        QStringLiteral("diagnose"),
+        params,
+        [this, clean](bool ok, const QJsonObject &res, const QString &err) {
+            m_doctorLoading = false;
+            if (ok) {
+                m_peripheralDiagnosis = res.toVariantMap();
+                const QString summary = res.value(QStringLiteral("summary")).toString();
+                m_engineLogs->appendEntry(
+                    0,
+                    static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0,
+                    QStringLiteral("[doctor] ") + (summary.isEmpty() ? clean : summary),
+                    res.value(QStringLiteral("healthy")).toBool() ? QStringLiteral("info") : QStringLiteral("warn"));
+                emit doctorReportChanged();
+                emit diagnoseFinished(QStringLiteral("peripheral_doctor"), true,
+                                      summary.isEmpty() ? tr("Checked %1").arg(clean) : summary);
+            } else {
+                const QString msg = err.isEmpty() ? tr("Peripheral doctor failed") : err;
+                m_peripheralDiagnosis = QVariantMap{{QStringLiteral("error"), msg}, {QStringLiteral("peripheral"), clean}};
+                emit doctorReportChanged();
+                emit diagnoseFinished(QStringLiteral("peripheral_doctor"), false, msg);
+            }
+        },
+        30000);
+}
+
+void WorkbenchController::discoverProbes() {
+    if (m_demoMode || !m_engine->isRunning()) {
+        emit discoveredProbesChanged();
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("discover"));
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        if (!ok) {
+            return;
+        }
+        QVariantList list;
+        const QJsonArray arr = res.value(QStringLiteral("probes")).toArray();
+        list.reserve(arr.size());
+        for (const QJsonValue &v : arr) {
+            if (v.isObject()) {
+                list.append(v.toObject().toVariantMap());
+            }
+        }
+        m_discoveredProbes = list;
+        emit discoveredProbesChanged();
+    });
+}
+
+void WorkbenchController::runTraceMeasureCycles(double durationMs, int coreHz) {
+    if (m_traceLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit traceDataChanged();
+        emit traceActionFinished(QStringLiteral("measure_cycles"), true, tr("Cycle measurement updated (demo)"));
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        const QString msg = tr("Backend engine is offline.");
+        emit traceActionFinished(QStringLiteral("measure_cycles"), false, msg);
+        return;
+    }
+    m_traceLoading = true;
+    emit traceDataChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("measure_cycles"));
+    params.insert(QStringLiteral("duration_ms"), durationMs > 0 ? durationMs : 50.0);
+    if (coreHz > 0) {
+        params.insert(QStringLiteral("core_hz"), coreHz);
+    }
+    if (m_settings && !m_settings->probeBackend().isEmpty()) {
+        params.insert(QStringLiteral("backend"), m_settings->probeBackend());
+    }
+    const QString dev = m_target.value(QStringLiteral("device")).toString();
+    if (!dev.isEmpty()) {
+        params.insert(QStringLiteral("device"), dev);
+    }
+
+    m_engine->sendRequest(
+        QStringLiteral("trace"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            m_traceLoading = false;
+            if (ok) {
+                m_cycleReport = res.toVariantMap();
+                emit traceDataChanged();
+                const QString summary = res.value(QStringLiteral("summary")).toString();
+                emit traceActionFinished(QStringLiteral("measure_cycles"), true,
+                                         summary.isEmpty() ? tr("DWT cycle measurement complete") : summary);
+            } else {
+                const QString msg = err.isEmpty() ? tr("DWT cycle measurement failed") : err;
+                m_cycleReport = QVariantMap{{QStringLiteral("error"), msg}};
+                emit traceDataChanged();
+                emit traceActionFinished(QStringLiteral("measure_cycles"), false, msg);
+            }
+        },
+        30000);
+}
+
+void WorkbenchController::runTraceProfilePc(int samples, double intervalMs) {
+    if (m_traceLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit traceDataChanged();
+        emit traceActionFinished(QStringLiteral("profile_pc"), true, tr("PC hotspot profiling complete (demo)"));
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        emit traceActionFinished(QStringLiteral("profile_pc"), false, tr("Backend engine is offline."));
+        return;
+    }
+    m_traceLoading = true;
+    emit traceDataChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("profile_pc"));
+    params.insert(QStringLiteral("samples"), qBound(1, samples, 1000));
+    params.insert(QStringLiteral("interval_ms"), qMax(0.0, intervalMs));
+    if (m_settings && !m_settings->probeBackend().isEmpty()) {
+        params.insert(QStringLiteral("backend"), m_settings->probeBackend());
+    }
+    const QString dev = m_target.value(QStringLiteral("device")).toString();
+    if (!dev.isEmpty()) {
+        params.insert(QStringLiteral("device"), dev);
+    }
+
+    m_engine->sendRequest(
+        QStringLiteral("trace"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            m_traceLoading = false;
+            if (ok) {
+                m_pcProfileReport = res.toVariantMap();
+                emit traceDataChanged();
+                const QString summary = res.value(QStringLiteral("summary")).toString();
+                emit traceActionFinished(QStringLiteral("profile_pc"), true,
+                                         summary.isEmpty() ? tr("PC hotspot sampling complete") : summary);
+            } else {
+                const QString msg = err.isEmpty() ? tr("PC sampling failed") : err;
+                m_pcProfileReport = QVariantMap{{QStringLiteral("error"), msg}};
+                emit traceDataChanged();
+                emit traceActionFinished(QStringLiteral("profile_pc"), false, msg);
+            }
+        },
+        45000);
+}
+
+void WorkbenchController::refreshTraceWatchpoints() {
+    if (m_demoMode) {
+        emit traceDataChanged();
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("list_watchpoints"));
+    if (m_settings && !m_settings->probeBackend().isEmpty()) {
+        params.insert(QStringLiteral("backend"), m_settings->probeBackend());
+    }
+    m_engine->sendRequest(QStringLiteral("trace"), params, [this](bool ok, const QJsonObject &res, const QString &err) {
+        if (ok) {
+            m_watchpointReport = res.toVariantMap();
+        } else {
+            m_watchpointReport = QVariantMap{{QStringLiteral("error"), err}};
+        }
+        emit traceDataChanged();
+    });
+}
+
+void WorkbenchController::setTraceWatchpoint(const QString &target, const QString &access, int sizeBytes) {
+    const QString cleanTarget = target.trimmed();
+    if (cleanTarget.isEmpty() || m_traceLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit traceActionFinished(QStringLiteral("set_watchpoint"), true, tr("Watchpoint set on %1 (demo)").arg(cleanTarget));
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        emit traceActionFinished(QStringLiteral("set_watchpoint"), false, tr("Backend engine is offline."));
+        return;
+    }
+    m_traceLoading = true;
+    emit traceDataChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("set_watchpoint"));
+    params.insert(QStringLiteral("target"), cleanTarget);
+    params.insert(QStringLiteral("access"), access.trimmed().isEmpty() ? QStringLiteral("write") : access.trimmed().toLower());
+    if (sizeBytes > 0) {
+        params.insert(QStringLiteral("size_bytes"), sizeBytes);
+    }
+    m_engine->sendRequest(QStringLiteral("trace"), params, [this, cleanTarget](bool ok, const QJsonObject &res, const QString &err) {
+        m_traceLoading = false;
+        emit traceDataChanged();
+        if (ok) {
+            emit traceActionFinished(
+                QStringLiteral("set_watchpoint"), true,
+                tr("Watchpoint slot #%1 armed on %2").arg(res.value(QStringLiteral("slot")).toInt(0)).arg(cleanTarget));
+            refreshTraceWatchpoints();
+        } else {
+            emit traceActionFinished(QStringLiteral("set_watchpoint"), false,
+                                     err.isEmpty() ? tr("Failed to set watchpoint") : err);
+        }
+    });
+}
+
+void WorkbenchController::clearTraceWatchpoints(int slot) {
+    if (m_traceLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit traceActionFinished(QStringLiteral("clear_watchpoints"), true, tr("Cleared DWT watchpoint(s) (demo)"));
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        emit traceActionFinished(QStringLiteral("clear_watchpoints"), false, tr("Backend engine is offline."));
+        return;
+    }
+    m_traceLoading = true;
+    emit traceDataChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("clear_watchpoints"));
+    if (slot >= 0) {
+        params.insert(QStringLiteral("slot"), slot);
+    }
+    m_engine->sendRequest(QStringLiteral("trace"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        m_traceLoading = false;
+        emit traceDataChanged();
+        if (ok) {
+            emit traceActionFinished(QStringLiteral("clear_watchpoints"), true, tr("Cleared hardware watchpoints"));
+            refreshTraceWatchpoints();
+        } else {
+            emit traceActionFinished(QStringLiteral("clear_watchpoints"), false,
+                                     err.isEmpty() ? tr("Failed to clear watchpoints") : err);
+        }
+    });
+}
+
+void WorkbenchController::analyzeLogicCsv(const QString &pathOrUrl, double timeUnitS) {
+    QString clean = pathOrUrl.trimmed();
+    const QUrl url(clean);
+    if (url.isLocalFile()) {
+        clean = url.toLocalFile();
+    }
+    if (clean.isEmpty() || m_logicLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit logicReportChanged();
+        emit logicActionFinished(true, tr("CSV waveform analyzed (demo)"));
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        emit logicActionFinished(false, tr("Backend engine is offline."));
+        return;
+    }
+    m_logicLoading = true;
+    emit logicReportChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("analyze_csv"));
+    params.insert(QStringLiteral("csv_path"), clean);
+    params.insert(QStringLiteral("time_unit_s"), timeUnitS > 0 ? timeUnitS : 1.0);
+    m_engine->sendRequest(
+        QStringLiteral("logic"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            m_logicLoading = false;
+            if (ok) {
+                m_logicReport = res.toVariantMap();
+                emit logicReportChanged();
+                emit logicActionFinished(true, tr("Digital CSV analysis complete"));
+            } else {
+                const QString msg = err.isEmpty() ? tr("CSV waveform analysis failed") : err;
+                m_logicReport = QVariantMap{{QStringLiteral("error"), msg}};
+                emit logicReportChanged();
+                emit logicActionFinished(false, msg);
+            }
+        },
+        30000);
+}
+
+void WorkbenchController::decodeLogicSigrok(const QString &inputOrDriver,
+                                            bool isDriver,
+                                            const QString &protocol,
+                                            const QString &channels,
+                                            const QString &samplerate) {
+    QString target = inputOrDriver.trimmed();
+    if (!isDriver) {
+        const QUrl url(target);
+        if (url.isLocalFile()) {
+            target = url.toLocalFile();
+        }
+    }
+    if (target.isEmpty() || m_logicLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit logicReportChanged();
+        emit logicActionFinished(true, tr("Protocol decode complete (demo)"));
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        emit logicActionFinished(false, tr("Backend engine is offline."));
+        return;
+    }
+    m_logicLoading = true;
+    emit logicReportChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("decode_sigrok"));
+    params.insert(isDriver ? QStringLiteral("driver") : QStringLiteral("input_file"), target);
+    if (!protocol.trimmed().isEmpty()) {
+        params.insert(QStringLiteral("protocol"), protocol.trimmed());
+    }
+    if (!channels.trimmed().isEmpty()) {
+        params.insert(QStringLiteral("channels"), channels.trimmed());
+    }
+    if (!samplerate.trimmed().isEmpty()) {
+        params.insert(QStringLiteral("samplerate"), samplerate.trimmed());
+    }
+    m_engine->sendRequest(
+        QStringLiteral("logic"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            m_logicLoading = false;
+            if (ok) {
+                m_logicReport = res.toVariantMap();
+                emit logicReportChanged();
+                const int cnt = res.value(QStringLiteral("annotation_count")).toInt(0);
+                emit logicActionFinished(true, tr("Decoded %1 protocol annotation(s)").arg(cnt));
+            } else {
+                const QString msg = err.isEmpty() ? tr("sigrok decode failed") : err;
+                m_logicReport = QVariantMap{{QStringLiteral("error"), msg}};
+                emit logicReportChanged();
+                emit logicActionFinished(false, msg);
+            }
+        },
+        30000);
+}
+
+void WorkbenchController::listHilSuites() {
+    if (m_demoMode || !m_engine->isRunning()) {
+        emit hilDataChanged();
+        return;
+    }
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("list_suites"));
+    m_engine->sendRequest(QStringLiteral("hil"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+        if (!ok) {
+            return;
+        }
+        QVariantList suites;
+        const QJsonArray arr = res.value(QStringLiteral("suites")).toArray();
+        suites.reserve(arr.size());
+        for (const QJsonValue &v : arr) {
+            if (v.isObject()) {
+                suites.append(v.toObject().toVariantMap());
+            }
+        }
+        m_hilSuites = suites;
+        emit hilDataChanged();
+    });
+}
+
+void WorkbenchController::runHilSuite(const QString &specPath, bool confirmed) {
+    QString clean = specPath.trimmed();
+    const QUrl url(clean);
+    if (url.isLocalFile()) {
+        clean = url.toLocalFile();
+    }
+    if (clean.isEmpty() || m_hilLoading) {
+        return;
+    }
+    if (m_demoMode) {
+        emit hilDataChanged();
+        emit hilActionFinished(true, tr("HIL suite finished (demo)"));
+        return;
+    }
+    if (!m_engine->isRunning()) {
+        emit hilActionFinished(false, tr("Backend engine is offline."));
+        return;
+    }
+    m_hilLoading = true;
+    emit hilDataChanged();
+
+    QJsonObject params;
+    params.insert(QStringLiteral("action"), QStringLiteral("run"));
+    params.insert(QStringLiteral("spec_path"), clean);
+    params.insert(QStringLiteral("confirmed"), confirmed);
+    m_engine->sendRequest(
+        QStringLiteral("hil"),
+        params,
+        [this](bool ok, const QJsonObject &res, const QString &err) {
+            m_hilLoading = false;
+            if (ok) {
+                m_hilReport = res.toVariantMap();
+                emit hilDataChanged();
+                const bool passed = res.value(QStringLiteral("passed")).toBool(false);
+                const int passCnt = res.value(QStringLiteral("passed_tests")).toInt(0);
+                const int totCnt = res.value(QStringLiteral("total_tests")).toInt(0);
+                emit hilActionFinished(
+                    passed,
+                    tr("HIL %1: %2/%3 passed").arg(passed ? QStringLiteral("PASS") : QStringLiteral("FAIL")).arg(passCnt).arg(totCnt));
+            } else {
+                const QString msg = err.isEmpty() ? tr("HIL execution failed") : err;
+                m_hilReport = QVariantMap{{QStringLiteral("error"), msg}};
+                emit hilDataChanged();
+                emit hilActionFinished(false, msg);
+            }
+        },
+        60000);
 }
 
 void WorkbenchController::rttStart(int channel) {
@@ -1393,14 +2667,20 @@ void WorkbenchController::rttStop() {
     });
 }
 
-void WorkbenchController::rttWrite(const QString &text) {
+void WorkbenchController::rttWrite(const QString &text, bool hexMode, bool appendCrlf) {
     if (!m_engine->isRunning() || text.isEmpty()) {
         return;
     }
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("rtt_write"));
     params.insert(QStringLiteral("command"), text);
-    m_engine->sendRequest(QStringLiteral("probe"), params);
+    params.insert(QStringLiteral("hex_mode"), hexMode);
+    params.insert(QStringLiteral("append_crlf"), appendCrlf);
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        if (!ok && !err.isEmpty()) {
+            emit probeActionFinished(QStringLiteral("rtt_write"), false, err);
+        }
+    });
 }
 
 void WorkbenchController::uartStart(const QString &port, int baudrate) {
@@ -1445,14 +2725,20 @@ void WorkbenchController::uartStop() {
     });
 }
 
-void WorkbenchController::uartWrite(const QString &text) {
+void WorkbenchController::uartWrite(const QString &text, bool hexMode, bool appendCrlf) {
     if (!m_engine->isRunning() || text.isEmpty()) {
         return;
     }
     QJsonObject params;
     params.insert(QStringLiteral("action"), QStringLiteral("uart_write"));
     params.insert(QStringLiteral("command"), text);
-    m_engine->sendRequest(QStringLiteral("probe"), params);
+    params.insert(QStringLiteral("hex_mode"), hexMode);
+    params.insert(QStringLiteral("append_crlf"), appendCrlf);
+    m_engine->sendRequest(QStringLiteral("probe"), params, [this](bool ok, const QJsonObject &, const QString &err) {
+        if (!ok && !err.isEmpty()) {
+            emit probeActionFinished(QStringLiteral("uart_write"), false, err);
+        }
+    });
 }
 
 void WorkbenchController::clearRttLogs() {

@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QVariantList>
 
 class ConversationModel : public QAbstractListModel {
     Q_OBJECT
@@ -37,6 +38,7 @@ public:
         ExpandedRole,
         GroupStartRole,
         GroupEndRole,
+        AttachmentsRole,
     };
 
     struct Entry {
@@ -61,6 +63,7 @@ public:
         QString timestamp;
         qint64 durationMs = 0;
         qint64 startedMs = 0;
+        QVariantList attachments;
     };
 
     explicit ConversationModel(QObject *parent = nullptr);
@@ -72,7 +75,9 @@ public:
     Q_INVOKABLE void clear();
     Q_INVOKABLE void setExpanded(int row, bool expanded);
     Q_INVOKABLE QString plainTextAt(int row) const;
-    void appendUserMessage(const QString &text, const QString &timestamp = QString());
+    void appendUserMessage(const QString &text,
+                           const QString &timestamp = QString(),
+                           const QVariantList &attachments = QVariantList());
     void appendReasoningDelta(const QString &delta);
     void finishReasoning();
     void addThinkingEntry(const QString &text,

@@ -16,6 +16,7 @@ class DiagnosticsService;
 class EngineClient;
 class LogModel;
 class PlaybookModel;
+class QFileSystemWatcher;
 class QTimer;
 class RtosHazardModel;
 class RtosTaskModel;
@@ -50,6 +51,34 @@ class WorkbenchController : public QObject {
     Q_PROPERTY(QVariantMap uart READ uart NOTIFY telemetryChanged)
     Q_PROPERTY(QVariantMap rtos READ rtos NOTIFY telemetryChanged)
     Q_PROPERTY(bool flashing READ flashing NOTIFY probeFlashingChanged)
+    Q_PROPERTY(bool building READ building NOTIFY buildStateChanged)
+    Q_PROPERTY(bool footprintLoading READ footprintLoading NOTIFY footprintChanged)
+    Q_PROPERTY(QVariantMap lastBuild READ lastBuild NOTIFY buildStateChanged)
+    Q_PROPERTY(QVariantMap footprint READ footprint NOTIFY footprintChanged)
+    Q_PROPERTY(bool elfUpdatedNotice READ elfUpdatedNotice NOTIFY elfUpdatedChanged)
+    Q_PROPERTY(QString elfUpdatedPath READ elfUpdatedPath NOTIFY elfUpdatedChanged)
+    Q_PROPERTY(bool crashLoading READ crashLoading NOTIFY crashReportChanged)
+    Q_PROPERTY(QVariantMap crashReport READ crashReport NOTIFY crashReportChanged)
+    Q_PROPERTY(bool svdLoading READ svdLoading NOTIFY svdDataChanged)
+    Q_PROPERTY(QVariantMap svdPeripherals READ svdPeripherals NOTIFY svdDataChanged)
+    Q_PROPERTY(QVariantMap svdRegisters READ svdRegisters NOTIFY svdDataChanged)
+    Q_PROPERTY(bool doctorLoading READ doctorLoading NOTIFY doctorReportChanged)
+    Q_PROPERTY(QVariantMap peripheralDiagnosis READ peripheralDiagnosis NOTIFY doctorReportChanged)
+    Q_PROPERTY(QVariantList watchSuggestions READ watchSuggestions NOTIFY watchSuggestionsChanged)
+    Q_PROPERTY(bool watchWriting READ watchWriting NOTIFY watchWritingChanged)
+    Q_PROPERTY(QVariantList contextSuggestions READ contextSuggestions NOTIFY contextSuggestionsChanged)
+    Q_PROPERTY(QVariantList workspaceChanges READ workspaceChanges NOTIFY workspaceChangesChanged)
+    Q_PROPERTY(int workspaceChangesCount READ workspaceChangesCount NOTIFY workspaceChangesChanged)
+    Q_PROPERTY(QVariantList discoveredProbes READ discoveredProbes NOTIFY discoveredProbesChanged)
+    Q_PROPERTY(bool traceLoading READ traceLoading NOTIFY traceDataChanged)
+    Q_PROPERTY(QVariantMap cycleReport READ cycleReport NOTIFY traceDataChanged)
+    Q_PROPERTY(QVariantMap pcProfileReport READ pcProfileReport NOTIFY traceDataChanged)
+    Q_PROPERTY(QVariantMap watchpointReport READ watchpointReport NOTIFY traceDataChanged)
+    Q_PROPERTY(bool logicLoading READ logicLoading NOTIFY logicReportChanged)
+    Q_PROPERTY(QVariantMap logicReport READ logicReport NOTIFY logicReportChanged)
+    Q_PROPERTY(bool hilLoading READ hilLoading NOTIFY hilDataChanged)
+    Q_PROPERTY(QVariantList hilSuites READ hilSuites NOTIFY hilDataChanged)
+    Q_PROPERTY(QVariantMap hilReport READ hilReport NOTIFY hilDataChanged)
 
     Q_PROPERTY(QObject *messagesModel READ messagesModel CONSTANT)
     Q_PROPERTY(QObject *playbooksModel READ playbooksModel CONSTANT)
@@ -100,6 +129,34 @@ public:
     QVariantMap uart() const { return m_uart; }
     QVariantMap rtos() const { return m_rtos; }
     bool flashing() const { return m_flashing; }
+    bool building() const { return m_building; }
+    bool footprintLoading() const { return m_footprintLoading; }
+    QVariantMap lastBuild() const { return m_lastBuild; }
+    QVariantMap footprint() const { return m_footprint; }
+    bool elfUpdatedNotice() const { return m_elfUpdatedNotice; }
+    QString elfUpdatedPath() const { return m_elfUpdatedPath; }
+    bool crashLoading() const { return m_crashLoading; }
+    QVariantMap crashReport() const { return m_crashReport; }
+    bool svdLoading() const { return m_svdLoading; }
+    QVariantMap svdPeripherals() const { return m_svdPeripherals; }
+    QVariantMap svdRegisters() const { return m_svdRegisters; }
+    bool doctorLoading() const { return m_doctorLoading; }
+    QVariantMap peripheralDiagnosis() const { return m_peripheralDiagnosis; }
+    QVariantList watchSuggestions() const { return m_watchSuggestions; }
+    bool watchWriting() const { return m_watchWriting; }
+    QVariantList contextSuggestions() const { return m_contextSuggestions; }
+    QVariantList workspaceChanges() const { return m_workspaceChanges; }
+    int workspaceChangesCount() const { return m_workspaceChanges.size(); }
+    QVariantList discoveredProbes() const { return m_discoveredProbes; }
+    bool traceLoading() const { return m_traceLoading; }
+    QVariantMap cycleReport() const { return m_cycleReport; }
+    QVariantMap pcProfileReport() const { return m_pcProfileReport; }
+    QVariantMap watchpointReport() const { return m_watchpointReport; }
+    bool logicLoading() const { return m_logicLoading; }
+    QVariantMap logicReport() const { return m_logicReport; }
+    bool hilLoading() const { return m_hilLoading; }
+    QVariantList hilSuites() const { return m_hilSuites; }
+    QVariantMap hilReport() const { return m_hilReport; }
 
     QObject *messagesModel() const;
     QObject *playbooksModel() const;
@@ -138,8 +195,30 @@ public:
                             bool llmConfigured = true,
                             const QString &llmError = QString());
     void setAgentPhaseDemo(const QString &phase);
+    void setBuildDemo(const QVariantMap &lastBuild,
+                      const QVariantMap &footprint,
+                      bool elfUpdated = false,
+                      const QString &elfUpdatedPath = QString());
+    void setDiagnoseDemo(const QVariantMap &crashReport,
+                         const QVariantMap &svdPeripherals,
+                         const QVariantMap &svdRegisters,
+                         const QVariantMap &peripheralDiagnosis);
+    void setWorkspaceChangesDemo(const QVariantList &changes);
+    void setPhase6Demo(const QVariantList &discoveredProbes,
+                       const QVariantMap &cycleReport,
+                       const QVariantMap &pcProfileReport,
+                       const QVariantMap &watchpointReport,
+                       const QVariantMap &logicReport,
+                       const QVariantList &hilSuites,
+                       const QVariantMap &hilReport);
 
-    Q_INVOKABLE void sendMessage(const QString &text);
+    Q_INVOKABLE void sendMessage(const QString &text, const QVariantList &attachments = QVariantList());
+    Q_INVOKABLE void requestContextSuggestions(const QString &query);
+    Q_INVOKABLE void clearContextSuggestions();
+    Q_INVOKABLE void refreshWorkspaceChanges();
+    Q_INVOKABLE void revertWorkspaceChange(const QString &relPath);
+    Q_INVOKABLE void revertAllWorkspaceChanges();
+    Q_INVOKABLE void compactConversation();
     Q_INVOKABLE void retryLastTurn();
     Q_INVOKABLE void abortTurn();
     Q_INVOKABLE void resolveApproval(const QString &requestId,
@@ -160,7 +239,28 @@ public:
     Q_INVOKABLE void addWatch(const QString &expr);
     Q_INVOKABLE void removeWatch(const QString &expr);
     Q_INVOKABLE void clearWatch();
-    Q_INVOKABLE void probeConnect(const QString &backend = QString(), const QString &device = QString());
+    Q_INVOKABLE void searchWatchSymbols(const QString &query);
+    Q_INVOKABLE void clearWatchSuggestions();
+    Q_INVOKABLE void writeWatchValue(const QString &expr, const QString &newValue);
+    Q_INVOKABLE void probeConnect(const QString &backend = QString(),
+                                  const QString &device = QString(),
+                                  const QString &serialNo = QString());
+    Q_INVOKABLE void discoverProbes();
+    Q_INVOKABLE void runTraceMeasureCycles(double durationMs = 50.0, int coreHz = 0);
+    Q_INVOKABLE void runTraceProfilePc(int samples = 100, double intervalMs = 1.0);
+    Q_INVOKABLE void refreshTraceWatchpoints();
+    Q_INVOKABLE void setTraceWatchpoint(const QString &target,
+                                        const QString &access = QStringLiteral("write"),
+                                        int sizeBytes = 0);
+    Q_INVOKABLE void clearTraceWatchpoints(int slot = -1);
+    Q_INVOKABLE void analyzeLogicCsv(const QString &pathOrUrl, double timeUnitS = 1.0);
+    Q_INVOKABLE void decodeLogicSigrok(const QString &inputOrDriver,
+                                       bool isDriver,
+                                       const QString &protocol,
+                                       const QString &channels = QString(),
+                                       const QString &samplerate = QStringLiteral("4m"));
+    Q_INVOKABLE void listHilSuites();
+    Q_INVOKABLE void runHilSuite(const QString &specPath, bool confirmed = false);
     Q_INVOKABLE void probeDisconnect();
     Q_INVOKABLE void probeHalt();
     Q_INVOKABLE void probeResume();
@@ -172,12 +272,21 @@ public:
                                 bool runAfter = true,
                                 const QString &backend = QString(),
                                 const QString &device = QString());
+    Q_INVOKABLE void runBuild(bool clean = false,
+                              bool flashAfter = false,
+                              const QString &target = QString());
+    Q_INVOKABLE void refreshFootprint();
+    Q_INVOKABLE void dismissElfNotice();
+    Q_INVOKABLE void runCrashDiagnosis(bool keepHalted = false);
+    Q_INVOKABLE void loadSvdPeripherals();
+    Q_INVOKABLE void readSvdPeripheral(const QString &peripheralName);
+    Q_INVOKABLE void runPeripheralDoctor(const QString &peripheralName);
     Q_INVOKABLE void rttStart(int channel = 0);
     Q_INVOKABLE void rttStop();
-    Q_INVOKABLE void rttWrite(const QString &text);
+    Q_INVOKABLE void rttWrite(const QString &text, bool hexMode = false, bool appendCrlf = false);
     Q_INVOKABLE void uartStart(const QString &port, int baudrate = 115200);
     Q_INVOKABLE void uartStop();
-    Q_INVOKABLE void uartWrite(const QString &text);
+    Q_INVOKABLE void uartWrite(const QString &text, bool hexMode = false, bool appendCrlf = false);
     Q_INVOKABLE void clearRttLogs();
     Q_INVOKABLE void clearUartLogs();
     Q_INVOKABLE void clearEngineLogs();
@@ -219,6 +328,29 @@ signals:
     void telemetryChanged();
     void probeActionFinished(const QString &action, bool ok, const QString &message);
     void probeFlashingChanged();
+    void buildStateChanged();
+    void buildFinished(bool ok, const QString &summary);
+    void footprintChanged();
+    void elfUpdatedChanged();
+    void elfArtifactUpdated(const QString &elfPath);
+    void crashReportChanged();
+    void svdDataChanged();
+    void doctorReportChanged();
+    void diagnoseFinished(const QString &action, bool ok, const QString &summary);
+    void watchSuggestionsChanged();
+    void watchWritingChanged();
+    void watchWriteFinished(const QString &expr, bool ok, const QString &message);
+    void contextSuggestionsChanged();
+    void workspaceChangesChanged();
+    void workspaceChangeReverted(const QString &path, bool ok, const QString &message);
+    void conversationCompacted(bool compacted, int previousCount, int messageCount);
+    void discoveredProbesChanged();
+    void traceDataChanged();
+    void traceActionFinished(const QString &action, bool ok, const QString &message);
+    void logicReportChanged();
+    void logicActionFinished(bool ok, const QString &message);
+    void hilDataChanged();
+    void hilActionFinished(bool ok, const QString &message);
     void tokenUsageChanged();
     void pendingApprovalsChanged();
 
@@ -246,6 +378,9 @@ private:
     void applyTelemetrySnapshot(const QJsonObject &snap);
     void pollLogsIncremental(const QString &source);
     void updatePollingRate();
+    void syncElfWatcher(const QString &elfPath);
+    void refreshElfBaseline(const QString &elfPath);
+    void checkElfWatchedChange();
     void enqueueApproval(const QJsonObject &reqObj);
     void removeApprovalById(const QString &reqId);
     void setEngineStatus(const QString &status, const QString &error = QString());
@@ -270,11 +405,28 @@ private:
     AuditModel *m_audit = nullptr;
 
     QTimer *m_pollTimer = nullptr;
+    QFileSystemWatcher *m_elfWatcher = nullptr;
+    QTimer *m_elfDebounce = nullptr;
     bool m_telemetryInFlight = false;
     bool m_rttLogsInFlight = false;
     bool m_uartLogsInFlight = false;
     bool m_flashing = false;
+    bool m_building = false;
+    bool m_footprintLoading = false;
+    bool m_elfUpdatedNotice = false;
+    bool m_crashLoading = false;
+    bool m_svdLoading = false;
+    bool m_doctorLoading = false;
+    bool m_watchWriting = false;
+    bool m_traceLoading = false;
+    bool m_logicLoading = false;
+    bool m_hilLoading = false;
     bool m_windowMinimized = false;
+
+    QString m_watchedElfPath;
+    QString m_elfUpdatedPath;
+    qint64 m_lastKnownElfMtimeMs = -1;
+    qint64 m_lastKnownElfSize = -1;
 
     QString m_engineStatus = QStringLiteral("stopped");
     QString m_engineError;
@@ -284,6 +436,7 @@ private:
     int m_currentStep = 0;
     QString m_currentToolTitle;
     QString m_lastUserText;
+    QVariantList m_lastUserAttachments;
     QString m_provider;
     QString m_model;
     QString m_apiFormat = QStringLiteral("openai");
@@ -302,4 +455,20 @@ private:
     QVariantMap m_rtt;
     QVariantMap m_uart;
     QVariantMap m_rtos;
+    QVariantMap m_lastBuild;
+    QVariantMap m_footprint;
+    QVariantMap m_crashReport;
+    QVariantMap m_svdPeripherals;
+    QVariantMap m_svdRegisters;
+    QVariantMap m_peripheralDiagnosis;
+    QVariantList m_watchSuggestions;
+    QVariantList m_contextSuggestions;
+    QVariantList m_workspaceChanges;
+    QVariantList m_discoveredProbes;
+    QVariantMap m_cycleReport;
+    QVariantMap m_pcProfileReport;
+    QVariantMap m_watchpointReport;
+    QVariantMap m_logicReport;
+    QVariantList m_hilSuites;
+    QVariantMap m_hilReport;
 };
