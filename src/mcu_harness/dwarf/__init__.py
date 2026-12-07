@@ -6,10 +6,13 @@ from .live_watch import (
     SamplePoint,
     VariableSampleReport,
     VariableValue,
+    encode_scalar_value,
     read_variable,
     read_variables,
     resolve_watch_target,
     sample_variable,
+    search_watch_symbols,
+    write_variable,
 )
 from .parser import (
     ArrayType,
@@ -46,10 +49,13 @@ __all__ = [
     "VariableSampleReport",
     "VariableValue",
     "VoidType",
+    "encode_scalar_value",
     "extract_elf_initialized_memory",
     "load_dwarf_index",
     "read_variable",
     "read_variables",
     "resolve_watch_target",
     "sample_variable",
+    "search_watch_symbols",
+    "write_variable",
 ]

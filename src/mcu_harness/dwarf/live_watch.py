@@ -1007,3 +1007,213 @@ def sample_variable(
         unique_count=unique_cnt,
         points=points,
     )
+
+
+def search_watch_symbols(
+    elf_path: str | os.PathLike,
+    query: str = "",
+    *,
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    """基于缓存 DWARF 索引检索全局/静态符号及结构体一级成员，供 UI 自动补全。"""
+    cap = max(1, min(100, int(limit)))
+    index = load_dwarf_index(elf_path)
+    q = query.strip()
+
+    if "." in q:
+        parent_expr, field_prefix = q.rsplit(".", 1)
+        parent_expr = parent_expr.strip()
+        fpat = field_prefix.strip().lower()
+        try:
+            target = resolve_watch_target(index, parent_expr, probe=None)
+        except LiveWatchError:
+            return []
+        concrete = target.dwarf_type.resolve()
+        if not isinstance(concrete, StructType):
+            return []
+        out: list[dict[str, Any]] = []
+        width = 16 if (index.pointer_size > 4 or target.address > 0xFFFFFFFF) else 8
+        for m in concrete.members:
+            if fpat and not m.name.lower().startswith(fpat) and fpat not in m.name.lower():
+                continue
+            m_type = m.member_type.resolve()
+            m_addr = target.address + m.byte_offset
+            out.append(
+                {
+                    "expr": f"{parent_expr}.{m.name}",
+                    "name": m.name,
+                    "type_name": m.member_type.display_name,
+                    "address_hex": f"0x{m_addr:0{width}X}",
+                    "kind": getattr(m_type, "kind", "unknown"),
+                    "byte_size": getattr(m_type, "byte_size", 0),
+                }
+            )
+            if len(out) >= cap:
+                break
+        return out
+
+    items = index.list_variables(pattern=q or None)
+    low_q = q.lower()
+    if low_q:
+        items.sort(
+            key=lambda v: (
+                0 if v.name.lower() == low_q else (1 if v.name.lower().startswith(low_q) else 2),
+                len(v.name),
+                v.name.lower(),
+            )
+        )
+    else:
+        items.sort(key=lambda v: v.name.lower())
+
+    results: list[dict[str, Any]] = []
+    for v in items[:cap]:
+        concrete = v.dwarf_type.resolve()
+        results.append(
+            {
+                "expr": v.name,
+                "name": v.name,
+                "type_name": v.type_name,
+                "address_hex": v.address_hex,
+                "kind": getattr(concrete, "kind", "unknown"),
+                "byte_size": v.byte_size,
+            }
+        )
+    return results
+
+
+def encode_scalar_value(target: ResolvedTarget, raw_input: str | int | float | bool) -> bytes:
+    """按 DWARF 目标类型安全编码待写入目标 RAM 的标量字节流。"""
+    if target.bit_size is not None:
+        raise LiveWatchError(f"Writing individual bitfield {target.expr!r} is not supported")
+
+    concrete = target.dwarf_type.resolve()
+    if isinstance(concrete, (StructType, ArrayType, VoidType)):
+        raise LiveWatchError(
+            f"Cannot write non-scalar type {target.dwarf_type.display_name!r} for {target.expr!r}"
+        )
+
+    byteorder: Literal["little", "big"] = "little" if target.endian == "<" else "big"
+
+    if isinstance(concrete, BaseType):
+        bs = concrete.byte_size
+        if bs <= 0:
+            raise LiveWatchError(f"Invalid target size {bs} for {target.expr!r}")
+
+        if concrete.is_bool:
+            if isinstance(raw_input, bool):
+                bval = 1 if raw_input else 0
+            elif isinstance(raw_input, (int, float)):
+                bval = 1 if raw_input != 0 else 0
+            else:
+                s = str(raw_input).strip().lower()
+                if s in ("1", "true", "yes", "on"):
+                    bval = 1
+                elif s in ("0", "false", "no", "off"):
+                    bval = 0
+                else:
+                    raise LiveWatchError(f"Invalid boolean value {raw_input!r} for {target.expr!r}")
+            return bval.to_bytes(bs, byteorder, signed=False)
+
+        if concrete.is_float:
+            try:
+                fval = float(raw_input) if not isinstance(raw_input, bool) else float(int(raw_input))
+            except (TypeError, ValueError) as exc:
+                raise LiveWatchError(f"Invalid floating-point value {raw_input!r} for {target.expr!r}") from exc
+            if bs == 4:
+                return struct.pack(f"{target.endian}f", fval)
+            if bs == 8:
+                return struct.pack(f"{target.endian}d", fval)
+            raise LiveWatchError(f"Unsupported float width {bs}B for {target.expr!r}")
+
+        if bs not in (1, 2, 4, 8):
+            raise LiveWatchError(f"Unsupported integer width {bs}B for {target.expr!r}")
+        if isinstance(raw_input, bool):
+            ival = int(raw_input)
+        elif isinstance(raw_input, int):
+            ival = raw_input
+        else:
+            s = str(raw_input).strip()
+            try:
+                ival = int(s, 0)
+            except ValueError as exc:
+                raise LiveWatchError(f"Invalid integer value {raw_input!r} for {target.expr!r}") from exc
+
+        bits = bs * 8
+        if concrete.is_signed:
+            lo, hi = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+        else:
+            lo, hi = 0, (1 << bits) - 1
+        if ival < lo or ival > hi:
+            raise LiveWatchError(
+                f"Value {ival} out of range [{lo}, {hi}] for {target.dwarf_type.display_name} ({target.expr!r})"
+            )
+        return ival.to_bytes(bs, byteorder, signed=concrete.is_signed)
+
+    if isinstance(concrete, EnumType):
+        bs = concrete.byte_size
+        if bs not in (1, 2, 4, 8):
+            raise LiveWatchError(f"Unsupported enum width {bs}B for {target.expr!r}")
+        ival: int | None = None
+        if isinstance(raw_input, str):
+            s = raw_input.strip()
+            for ev, ename in concrete.enumerators.items():
+                if ename == s:
+                    ival = ev
+                    break
+            if ival is None:
+                try:
+                    ival = int(s, 0)
+                except ValueError as exc:
+                    raise LiveWatchError(f"Invalid enum value {raw_input!r} for {target.expr!r}") from exc
+        elif isinstance(raw_input, int) and not isinstance(raw_input, bool):
+            ival = raw_input
+        else:
+            raise LiveWatchError(f"Invalid enum value {raw_input!r} for {target.expr!r}")
+        bits = bs * 8
+        lo, hi = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if concrete.signed else (0, (1 << bits) - 1)
+        if ival < lo or ival > hi:
+            raise LiveWatchError(f"Enum value {ival} out of range [{lo}, {hi}] for {target.expr!r}")
+        return ival.to_bytes(bs, byteorder, signed=concrete.signed)
+
+    if isinstance(concrete, PointerType):
+        bs = concrete.byte_size or target.pointer_size
+        if bs not in (4, 8):
+            raise LiveWatchError(f"Unsupported pointer width {bs}B for {target.expr!r}")
+        try:
+            pval = raw_input if (isinstance(raw_input, int) and not isinstance(raw_input, bool)) else int(str(raw_input).strip(), 0)
+        except ValueError as exc:
+            raise LiveWatchError(f"Invalid pointer value {raw_input!r} for {target.expr!r}") from exc
+        hi = (1 << (bs * 8)) - 1
+        if pval < 0 or pval > hi:
+            raise LiveWatchError(f"Pointer value {pval} out of range for {target.expr!r}")
+        return pval.to_bytes(bs, byteorder, signed=False)
+
+    raise LiveWatchError(f"Unsupported write type {target.dwarf_type.display_name!r} for {target.expr!r}")
+
+
+def write_variable(
+    probe: DebugProbe,
+    elf_path: str | os.PathLike,
+    expr: str,
+    value: str | int | float | bool,
+    *,
+    verify_readback: bool = True,
+) -> dict[str, Any]:
+    """按 ELF DWARF 类型安全改写目标 RAM 变量并回读验证。"""
+    index = load_dwarf_index(elf_path)
+    target = resolve_watch_target(index, expr, probe=probe)
+    payload = encode_scalar_value(target, value)
+    probe.write_memory(target.address, payload)
+
+    width = 16 if (target.pointer_size > 4 or target.address > 0xFFFFFFFF) else 8
+    out: dict[str, Any] = {
+        "expr": target.expr,
+        "address": target.address,
+        "address_hex": f"0x{target.address:0{width}X}",
+        "type_name": target.dwarf_type.display_name,
+        "bytes_written": len(payload),
+        "hex_written": "0x" + payload.hex().upper(),
+    }
+    if verify_readback:
+        out["readback"] = read_variable(probe, elf_path, target.expr).to_dict()
+    return out
