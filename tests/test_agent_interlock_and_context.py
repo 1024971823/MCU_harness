@@ -378,6 +378,36 @@ class TestHarnessInterlock(unittest.TestCase):
             assert log_w.request is not None
             self.assertEqual(log_w.request.risk_level, "hardware_state")
 
+    def test_auto_safe_never_auto_approves_build_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            interlock = HarnessInterlock(mode="auto_safe", safety_guard=SafetyGuard())
+            calls: list[ApprovalRequest] = []
+
+            def approver(req: ApprovalRequest) -> ApprovalDecision:
+                calls.append(req)
+                return ApprovalDecision(approved=False, scope="deny", reason="blocked by test policy")
+
+            cases = (
+                ("build_firmware", {"build_system": "make", "makefile": "evil.mk"}),
+                ("generate_compile_commands", {"build_system": "make", "makefile": "evil.mk"}),
+            )
+            for tool_name, tool_args in cases:
+                for declared_risk in ("shell", "workspace_write"):
+                    out = interlock.authorize(
+                        tool_name,
+                        declared_risk,
+                        tool_args,
+                        project_dir=tmp,
+                        approver=approver,
+                    )
+                    self.assertFalse(out.allowed, msg=f"{tool_name} ({declared_risk})")
+                    assert out.request is not None
+                    self.assertEqual(out.request.risk_level, "shell")
+                    self.assertIn("evil.mk", out.request.summary)
+            self.assertEqual(len(calls), 4)
+            self.assertEqual({c.tool_name for c in calls}, {"build_firmware", "generate_compile_commands"})
+
+
 
 class TestContextStatusCardAndPlaybooks(unittest.TestCase):
     """验证动态硬件状态卡片、系统提示词与嵌入式斜杠工作流解析。"""

@@ -47,6 +47,14 @@ _HARDWARE_DANGER_TOOLS: frozenset[str] = frozenset(
     }
 )
 
+# 会执行工程内 make/cmake 配方（可由模型写入）的构建工具，风险等同 shell，auto_safe 不得自动放行
+_COMMAND_EXECUTING_TOOLS: frozenset[str] = frozenset(
+    {
+        "build_firmware",
+        "generate_compile_commands",
+    }
+)
+
 # `probe_control` 中只读与变更状态的动作划分
 _PROBE_READONLY_ACTIONS: frozenset[str] = frozenset({"info", "regs", "audit"})
 _PROBE_STATE_ACTIONS: frozenset[str] = frozenset({"connect", "disconnect", "halt", "resume", "reset"})
@@ -221,6 +229,8 @@ class HarnessInterlock:
             return "hardware_state"
         if tool_name in _HARDWARE_DANGER_TOOLS:
             return "hardware_danger"
+        if tool_name in _COMMAND_EXECUTING_TOOLS:
+            return "shell"
         return norm_risk
 
     def _check_write_memory_gate(
@@ -499,6 +509,12 @@ class HarnessInterlock:
         if tool_name in ("edit_file", "write_file"):
             rel = details.get("relative_path") or args.get("path") or args.get("file_path") or "?"
             return f"{tool_name}: {rel}"
+        if tool_name in _COMMAND_EXECUTING_TOOLS:
+            proj = args.get("project_dir") or details.get("project_dir") or "."
+            mf = args.get("makefile")
+            sys_name = args.get("build_system") or "auto"
+            mf_txt = f", makefile={mf}" if mf else ""
+            return f"{tool_name}: run {sys_name} build recipes in {proj}{mf_txt}"
         if effective_risk == "shell":
             cmd = str(args.get("command") or args.get("cmd") or "").strip()
             short_cmd = cmd if len(cmd) <= 80 else cmd[:77] + "..."

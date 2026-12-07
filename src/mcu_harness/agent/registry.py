@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from mcu_harness.agent.workspace_tools import (
+    _resolve_workspace_path,
     tool_edit_file,
     tool_list_files,
     tool_read_file,
@@ -130,6 +131,23 @@ def _resolve_project_dir(args: dict[str, Any], ctx: ToolContext) -> str:
     if raw is not None and str(raw).strip():
         return str(raw).strip()
     return ctx.project_dir
+
+
+def _contain_build_path(ctx: ToolContext, base_dir: str, raw: Any) -> str | None:
+    """将构建相关路径限制在工作区根目录内（相对路径基于 ``base_dir``），越界时抛出 `ValueError`。"""
+    if raw is None or not str(raw).strip():
+        return None
+    cand = Path(str(raw).strip()).expanduser()
+    if not cand.is_absolute():
+        cand = Path(base_dir) / cand
+    return str(_resolve_workspace_path(ctx.project_dir, str(cand)))
+
+
+def _resolve_build_project_dir(args: dict[str, Any], ctx: ToolContext) -> str:
+    raw = args.get("project_dir")
+    if raw is None or not str(raw).strip():
+        return str(_resolve_workspace_path(ctx.project_dir, "."))
+    return str(_resolve_workspace_path(ctx.project_dir, str(raw).strip()))
 
 
 def _try_profile(ctx: ToolContext, project_dir: str | None = None) -> ProjectProfile | None:
@@ -280,10 +298,13 @@ def _handle_inspect_project(args: dict[str, Any], ctx: ToolContext) -> dict[str,
 
 
 def _handle_build_firmware(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project_dir = _resolve_project_dir(args, ctx)
     build_system = str(args.get("build_system", "auto"))
     extra_args = args.get("extra_args")
     try:
+        project_dir = _resolve_build_project_dir(args, ctx)
+        args = dict(args)
+        for key in ("makefile", "build_dir", "toolchain_file"):
+            args[key] = _contain_build_path(ctx, project_dir, args.get(key))
         prof = _try_profile(ctx, project_dir)
         b_cfg = prof.build if prof and prof.manifest_path else None
         merged_extra = list(b_cfg.extra_args) if b_cfg and extra_args is None else extra_args
@@ -311,15 +332,15 @@ def _handle_build_firmware(args: dict[str, Any], ctx: ToolContext) -> dict[str, 
 
 
 def _handle_generate_compile_commands(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project_dir = _resolve_project_dir(args, ctx)
     try:
+        project_dir = _resolve_build_project_dir(args, ctx)
         res = _run_generate_compdb(
             project_dir=project_dir,
-            build_dir=args.get("build_dir"),
-            makefile=args.get("makefile"),
+            build_dir=_contain_build_path(ctx, project_dir, args.get("build_dir")),
+            makefile=_contain_build_path(ctx, project_dir, args.get("makefile")),
             extra_args=args.get("extra_args"),
             build_system=str(args.get("build_system", "auto")),
-            toolchain_file=args.get("toolchain_file"),
+            toolchain_file=_contain_build_path(ctx, project_dir, args.get("toolchain_file")),
         )
         return res.to_dict()
     except Exception as exc:
@@ -1231,7 +1252,7 @@ def build_default_registry() -> ToolRegistry:
         ToolSpec(
             name="build_firmware",
             description="编译固件工程（自动识别 CMakeLists.txt 或 Makefile 并执行增量编译），返回结构化错误/警告与产物路径。",
-            risk_level="workspace_write",
+            risk_level="shell",
             parameters=_obj_schema(
                 {
                     "project_dir": {"type": "string", "description": "含 CMakeLists.txt 或 Makefile 的工程根目录"},
@@ -1259,7 +1280,7 @@ def build_default_registry() -> ToolRegistry:
         ToolSpec(
             name="generate_compile_commands",
             description="为 CMake 或 Makefile 固件工程生成标准 compile_commands.json 供 clangd 与静态分析使用。",
-            risk_level="workspace_write",
+            risk_level="shell",
             parameters=_obj_schema(
                 {
                     "project_dir": {"type": "string", "description": "固件工程根目录路径"},
