@@ -345,9 +345,72 @@ Rectangle {
 
         Item { Layout.fillWidth: true }
 
-        // Right: Conditional Connect AI + Search (Ctrl+K) + Inspector Drawer Toggle
+        // Right: New ELF notice + Conditional Connect AI + Search (Ctrl+K) + Inspector Drawer Toggle
         RowLayout {
             spacing: Theme.s1 + 2
+
+            Rectangle {
+                id: elfNoticePill
+                visible: Workbench.elfUpdatedNotice && !Workbench.flashing && !Workbench.building
+                Layout.preferredHeight: 28
+                implicitWidth: elfNoticeRow.implicitWidth + Theme.s2 * 2
+                radius: Theme.radiusPill
+                color: Theme.warningSubtle
+                border.color: Theme.alpha(Theme.hueAmber, 0.42)
+                border.width: 1
+
+                RowLayout {
+                    id: elfNoticeRow
+                    anchors.centerIn: parent
+                    spacing: 6
+
+                    StatusDot { size: 6; color: Theme.hueAmber }
+
+                    Text {
+                        text: qsTr("New ELF")
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.textXs
+                        font.weight: Theme.weightMedium
+                        color: Theme.textPrimary
+                    }
+
+                    Text {
+                        id: flashCtaText
+                        text: qsTr("Flash")
+                        font.family: Theme.fontSans
+                        font.pixelSize: Theme.textXs
+                        font.weight: Theme.weightSemiBold
+                        color: flashHover.hovered ? Theme.accentHover : Theme.accent
+                        HoverHandler { id: flashHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler {
+                            onTapped: Workbench.probeFlash(
+                                (Workbench.target && Workbench.target.elfPath) ? Workbench.target.elfPath : "",
+                                "",
+                                true,
+                                true,
+                                true,
+                                Settings.probeBackend || "jlink",
+                                (Workbench.target && Workbench.target.device) ? Workbench.target.device : ""
+                            )
+                        }
+                    }
+
+                    Icon {
+                        name: Icons.close
+                        size: 11
+                        color: dismissHover.hovered ? Theme.textPrimary : Theme.textMuted
+                        HoverHandler { id: dismissHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: Workbench.dismissElfNotice() }
+                    }
+                }
+
+                AppToolTip {
+                    visible: flashHover.hovered
+                    text: Workbench.elfUpdatedPath
+                        ? qsTr("Flash updated %1").arg(Utils.basename(Workbench.elfUpdatedPath))
+                        : qsTr("Flash updated ELF to target MCU")
+                }
+            }
 
             AppButton {
                 visible: root.needsAiSetup
