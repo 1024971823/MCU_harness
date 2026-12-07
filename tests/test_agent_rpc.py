@@ -1349,5 +1349,691 @@ class TestProbeFlashRpc(unittest.TestCase):
             self.assertGreaterEqual(len(guard.recent_audit(limit=10)), 2)
 
 
+class TestBuildAndFootprintRpc(unittest.TestCase):
+    def test_nested_makefile_build_and_flash_and_staleness(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _create_temp_mcu_project(Path(tmp), name="STM32H563ZI")
+            dev_dir = proj / "device"
+            (dev_dir / "build").mkdir(parents=True, exist_ok=True)
+            (dev_dir / "src").mkdir(parents=True, exist_ok=True)
+            c_file = dev_dir / "src" / "main.c"
+            c_file.write_text("int g_counter = 42;\nint main(void) { return g_counter; }\n", encoding="utf-8")
+
+            # Use gcc if available to emit a real ELF for footprint tests, otherwise write a minimal ELF stub.
+            has_gcc = shutil.which("gcc") is not None
+            elf_target = dev_dir / "build" / "app.elf"
+            if has_gcc:
+                build_cmd = f"\tgcc -g -O0 -Wl,-Map=build/app.map src/main.c -o build/app.elf"
+            else:
+                build_cmd = (
+                    "\tpython3 -c \"from pathlib import Path; "
+                    "Path('build/app.elf').write_bytes(b'\\x7fELF\\x01\\x01\\x01' + b'\\x00'*64)\""
+                )
+            (dev_dir / "Makefile").write_text(
+                f"all:\n{build_cmd}\n\nclean:\n\trm -f build/app.elf build/app.map\n",
+                encoding="utf-8",
+            )
+
+            probe = MockProbe(device="STM32H563ZI")
+            probe.connect()
+            pm = ProbeManager()
+            pm.set_probe(probe)
+            guard = SafetyGuard()
+            runtime = AgentRuntime(
+                project_dir=str(proj),
+                provider=MockLlmProvider(),
+                interlock=HarnessInterlock(mode="interactive", safety_guard=guard),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=guard,
+                persist_sessions=False,
+            )
+            bridge = RpcBridge(runtime)
+
+            resp = bridge.handle_request(
+                {"id": 201, "method": "build", "params": {"action": "build_and_flash"}}
+            )
+            self.assertTrue(resp["ok"], msg=resp)
+            res = resp["result"]
+            self.assertEqual(res["action"], "build_and_flash")
+            self.assertTrue(res["success"])
+            self.assertEqual(Path(res["project_dir"]).resolve(), dev_dir.resolve())
+            self.assertTrue(res["flash"]["success"])
+            self.assertTrue(elf_target.is_file())
+            self.assertEqual(len(probe.flashed_images), 1)
+
+            # Snapshot right after flash -> elf_art.stale is False
+            snap1 = bridge.handle_request({"id": 202, "method": "telemetry", "params": {}})
+            self.assertTrue(snap1["ok"], msg=snap1)
+            elf_meta1 = snap1["result"]["telemetry"]["artifacts"]["elf"]
+            self.assertFalse(elf_meta1["stale"])
+            self.assertGreater(elf_meta1["size_bytes"], 0)
+
+            # Modify ELF mtime -> stale becomes True
+            old_stat = elf_target.stat()
+            os.utime(elf_target, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns + 5_000_000_000))
+            snap2 = bridge.handle_request({"id": 203, "method": "telemetry", "params": {}})
+            self.assertTrue(snap2["ok"], msg=snap2)
+            self.assertTrue(snap2["result"]["telemetry"]["artifacts"]["elf"]["stale"])
+
+            if has_gcc:
+                fp_resp = bridge.handle_request(
+                    {"id": 204, "method": "build", "params": {"action": "footprint", "top_n": 10}}
+                )
+                self.assertTrue(fp_resp["ok"], msg=fp_resp)
+                fp = fp_resp["result"]
+                self.assertEqual(fp["action"], "footprint")
+                self.assertGreater(fp["flash_bytes"], 0)
+                self.assertTrue(any(s["name"] == "main" for s in fp["top_flash_symbols"]))
+
+    def test_build_failure_reports_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _create_temp_mcu_project(Path(tmp), name="STM32H563ZI")
+            (proj / "src").mkdir(parents=True, exist_ok=True)
+            (proj / "src" / "bad.c").write_text("int broken(void) { return missing_var; }\n", encoding="utf-8")
+            compiler = "gcc" if shutil.which("gcc") else "sh"
+            cmd = "gcc -c src/bad.c -o bad.o" if compiler == "gcc" else "echo 'src/bad.c:1:27: error: missing_var undeclared' >&2; exit 2"
+            (proj / "Makefile").write_text(f"all:\n\t{cmd}\n", encoding="utf-8")
+
+            pm = ProbeManager()
+            guard = SafetyGuard()
+            runtime = AgentRuntime(
+                project_dir=str(proj),
+                provider=MockLlmProvider(),
+                interlock=HarnessInterlock(mode="interactive", safety_guard=guard),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=guard,
+                persist_sessions=False,
+            )
+            bridge = RpcBridge(runtime)
+            resp = bridge.handle_request({"id": 205, "method": "build", "params": {"action": "run"}})
+            self.assertTrue(resp["ok"], msg=resp)
+            self.assertFalse(resp["result"]["success"])
+            self.assertGreaterEqual(resp["result"]["total_errors"], 1)
+
+
+class TestDiagnoseRpc(unittest.TestCase):
+    def _write_test_svd(self, svd_path: Path) -> None:
+        svd_path.write_text(
+            """<?xml version="1.0" encoding="utf-8"?>
+<device schemaVersion="1.1">
+  <name>STM32H563</name>
+  <cpu><name>CM33</name><revision>r0p4</revision><endian>little</endian><nvicPrioBits>4</nvicPrioBits></cpu>
+  <peripherals>
+    <peripheral>
+      <name>RCC</name>
+      <groupName>RCC</groupName>
+      <baseAddress>0x44020C00</baseAddress>
+      <registers>
+        <register>
+          <name>APB2ENR</name>
+          <addressOffset>0xA4</addressOffset>
+          <size>32</size>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>USART1EN</name>
+              <bitOffset>14</bitOffset>
+              <bitWidth>1</bitWidth>
+              <enumeratedValues>
+                <enumeratedValue><name>Disabled</name><value>0</value></enumeratedValue>
+                <enumeratedValue><name>Enabled</name><value>1</value></enumeratedValue>
+              </enumeratedValues>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>USART1</name>
+      <groupName>USART</groupName>
+      <baseAddress>0x40013800</baseAddress>
+      <interrupt><name>USART1</name><value>37</value></interrupt>
+      <registers>
+        <register>
+          <name>CR1</name>
+          <addressOffset>0x00</addressOffset>
+          <size>32</size>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field><name>UE</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>ISR</name>
+          <addressOffset>0x1C</addressOffset>
+          <size>32</size>
+          <resetValue>0x006000D0</resetValue>
+          <fields>
+            <field><name>ORE</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+  </peripherals>
+</device>
+""",
+            encoding="utf-8",
+        )
+
+    def test_crash_and_svd_and_doctor_rpc(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _create_temp_mcu_project(Path(tmp), name="STM32H563ZI")
+            svd_file = proj / "STM32H563.svd"
+            self._write_test_svd(svd_file)
+
+            probe = MockProbe(device="STM32H563ZI")
+            probe.connect()
+            probe.halt()
+            # Setup HardFault + PRECISERR + BFARVALID in MockProbe memory & regs
+            probe.write_memory(0xE000ED00, (0x410FD210).to_bytes(4, "little"))  # CPUID Cortex-M33
+            probe.write_memory(0xE000ED04, (0x00000003).to_bytes(4, "little"))  # ICSR HardFault (IPSR=3)
+            probe.write_memory(0xE000ED28, (0x00008200).to_bytes(4, "little"))  # CFSR PRECISERR|BFARVALID
+            probe.write_memory(0xE000ED2C, (0x40000000).to_bytes(4, "little"))  # HFSR FORCED
+            probe.write_memory(0xE000ED38, (0x2000FF00).to_bytes(4, "little"))  # BFAR
+            # Build exception stack frame at MSP = 0x20001000
+            probe.write_memory(
+                0x20001000,
+                b"".join(
+                    v.to_bytes(4, "little")
+                    for v in (1, 2, 3, 4, 5, 0x08001235, 0x08001240, 0x21000000)
+                ),
+            )
+            for rname, rval in (("msp", 0x20001000), ("lr", 0xFFFFFFF9), ("xpsr", 0x01000003), ("pc", 0x08000200)):
+                probe.set_core_reg(rname, rval)
+
+            pm = ProbeManager()
+            pm.set_probe(probe)
+            guard = SafetyGuard()
+            runtime = AgentRuntime(
+                project_dir=str(proj),
+                provider=MockLlmProvider(),
+                interlock=HarnessInterlock(mode="interactive", safety_guard=guard),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=guard,
+                persist_sessions=False,
+            )
+            bridge = RpcBridge(runtime)
+
+            # 1. Passive telemetry surfaces fault_active=True
+            snap = bridge.handle_request({"id": 301, "method": "telemetry", "params": {}})
+            self.assertTrue(snap["ok"], msg=snap)
+            probe_tel = snap["result"]["telemetry"]["probe"]
+            self.assertTrue(probe_tel["fault_active"])
+            self.assertEqual(probe_tel["ipsr"], 3)
+            self.assertEqual(probe_tel["exception_name"], "HardFault")
+
+            # 2. Crash diagnosis
+            crash_res = bridge.handle_request({"id": 302, "method": "diagnose", "params": {"action": "crash"}})
+            self.assertTrue(crash_res["ok"], msg=crash_res)
+            cr = crash_res["result"]
+            self.assertTrue(cr["fault_detected"])
+            self.assertEqual(cr["active_exception"], "HardFault")
+            fault_names = {f["name"] for f in cr["active_faults"]}
+            self.assertIn("PRECISERR", fault_names)
+            self.assertIn("FORCED", fault_names)
+
+            # 3. SVD peripheral list
+            list_res = bridge.handle_request(
+                {"id": 303, "method": "diagnose", "params": {"action": "svd_peripherals", "svd_path": str(svd_file)}}
+            )
+            self.assertTrue(list_res["ok"], msg=list_res)
+            names = [p["name"] for p in list_res["result"]["peripherals"]]
+            self.assertEqual(names, ["RCC", "USART1"])
+
+            # 4. SVD read + change tracking
+            probe.write_memory(0x40013800, (0x00000001).to_bytes(4, "little"))
+            probe.write_memory(0x4001381C, (0x006000D0).to_bytes(4, "little"))
+            r1 = bridge.handle_request(
+                {"id": 304, "method": "diagnose", "params": {"action": "svd_read", "peripheral": "USART1", "svd_path": str(svd_file)}}
+            )
+            self.assertTrue(r1["ok"], msg=r1)
+            self.assertFalse(r1["result"]["registers"][0]["changed"])
+
+            probe.write_memory(0x4001381C, (0x006000D8).to_bytes(4, "little"))  # Set ORE bit 3
+            r2 = bridge.handle_request(
+                {"id": 305, "method": "diagnose", "params": {"action": "svd_read", "peripheral": "USART1", "svd_path": str(svd_file)}}
+            )
+            self.assertTrue(r2["ok"], msg=r2)
+            isr_reg = next(x for x in r2["result"]["registers"] if x["register"] == "ISR")
+            self.assertTrue(isr_reg["changed"])
+            self.assertEqual(isr_reg["prev_hex"], "0x006000D0")
+
+            # 5. Peripheral Doctor detects CLOCK_DISABLED when RCC->APB2ENR.USART1EN == 0
+            probe.write_memory(0x44020CA4, (0x00000000).to_bytes(4, "little"))
+            doc_res = bridge.handle_request(
+                {"id": 306, "method": "diagnose", "params": {"action": "peripheral_doctor", "peripheral": "USART1", "svd_path": str(svd_file)}}
+            )
+            self.assertTrue(doc_res["ok"], msg=doc_res)
+            dr = doc_res["result"]
+            self.assertFalse(dr["healthy"])
+            self.assertEqual(dr["highest_severity"], "critical")
+            self.assertTrue(any(f["code"] == "CLOCK_DISABLED" for f in dr["findings"]))
+
+
+@unittest.skipUnless(shutil.which("gcc"), "Requires host gcc")
+class TestWatchProRpc(unittest.TestCase):
+    def test_search_write_sample_and_read_only_block(self) -> None:
+        from mcu_harness.dwarf import extract_elf_initialized_memory
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _create_temp_mcu_project(Path(tmp), name="STM32H563ZI")
+            c_file = proj / "src" / "motor.c"
+            c_file.parent.mkdir(parents=True, exist_ok=True)
+            c_file.write_text(
+                "struct Motor { int iq; float duty; };\n"
+                "struct Motor g_motor = {1200, 42.5f};\n"
+                "int g_count = 7;\n"
+                "int main(void) { return g_count + g_motor.iq; }\n",
+                encoding="utf-8",
+            )
+            elf_path = proj / "build" / "test_watch.elf"
+            elf_path.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["gcc", "-g", "-gdwarf-4", "-O0", str(c_file), "-o", str(elf_path)],
+                check=True,
+            )
+
+            probe = MockProbe(device="STM32H563ZI")
+            probe.connect()
+            for addr, raw in extract_elf_initialized_memory(elf_path).items():
+                probe.write_memory(addr, raw)
+
+            pm = ProbeManager()
+            pm.set_probe(probe)
+            guard = SafetyGuard()
+            runtime = AgentRuntime(
+                project_dir=str(proj),
+                provider=MockLlmProvider(),
+                interlock=HarnessInterlock(mode="interactive", safety_guard=guard),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=guard,
+                persist_sessions=False,
+            )
+            bridge = RpcBridge(runtime)
+
+            # 1. Search global symbols
+            s1 = bridge.handle_request(
+                {"id": 401, "method": "watch", "params": {"action": "search", "expression": "", "query": "g_", "elf_path": str(elf_path)}}
+            )
+            self.assertTrue(s1["ok"], msg=s1)
+            exprs1 = [item["expr"] for item in s1["result"]["symbols"]]
+            self.assertIn("g_motor", exprs1)
+            self.assertIn("g_count", exprs1)
+
+            # 2. Struct member completion
+            s2 = bridge.handle_request(
+                {"id": 402, "method": "watch", "params": {"action": "search", "query": "g_motor.", "elf_path": str(elf_path)}}
+            )
+            self.assertTrue(s2["ok"], msg=s2)
+            exprs2 = [item["expr"] for item in s2["result"]["symbols"]]
+            self.assertEqual(exprs2, ["g_motor.iq", "g_motor.duty"])
+
+            # 3. Typed write (int & float) + verified readback
+            w1 = bridge.handle_request(
+                {"id": 403, "method": "watch", "params": {"action": "write", "expression": "g_count", "value": "99", "elf_path": str(elf_path)}}
+            )
+            self.assertTrue(w1["ok"], msg=w1)
+            self.assertEqual(w1["result"]["readback"]["value"], 99)
+
+            w2 = bridge.handle_request(
+                {"id": 404, "method": "watch", "params": {"action": "write", "expression": "g_motor.duty", "value": "55.25", "elf_path": str(elf_path)}}
+            )
+            self.assertTrue(w2["ok"], msg=w2)
+            self.assertAlmostEqual(float(w2["result"]["readback"]["value"]), 55.25, places=3)
+
+            # 4. Sample bursts
+            smp = bridge.handle_request(
+                {"id": 405, "method": "watch", "params": {"action": "sample", "expression": "g_count", "samples": 5, "interval_ms": 0, "elf_path": str(elf_path)}}
+            )
+            self.assertTrue(smp["ok"], msg=smp)
+            self.assertEqual(smp["result"]["sample_count"], 5)
+            self.assertEqual(smp["result"]["last"], 99)
+
+            # 5. Interlock read_only blocks watch write
+            runtime.interlock.mode = "read_only"
+            w_denied = bridge.handle_request(
+                {"id": 406, "method": "watch", "params": {"action": "write", "expression": "g_count", "value": "1", "elf_path": str(elf_path)}}
+            )
+            self.assertFalse(w_denied["ok"])
+            self.assertIn("read_only", w_denied["error"])
+
+
+class TestConsoleProRpc(unittest.TestCase):
+    def test_ring_buffer_raw_hex_and_hex_tx_payload(self) -> None:
+        from mcu_harness.log.ring_buffer import RingLogBuffer
+
+        rb = RingLogBuffer()
+        added = rb.feed_bytes(b"\x01\x03\x00\x00\x00\x02\xC4\x0B\r\nOK\n")
+        self.assertEqual(added, 2)
+        res = rb.read(tail_lines=10)
+        self.assertEqual(res.entries[0].raw_hex, "01 03 00 00 00 02 C4 0B")
+        self.assertEqual(res.entries[1].raw_hex, "4F 4B")
+        self.assertEqual(res.entries[1].text, "OK")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _create_temp_mcu_project(Path(tmp), name="STM32H563ZI")
+            probe = MockProbe(device="STM32H563ZI")
+            probe.connect()
+            pm = ProbeManager()
+            pm.set_probe(probe)
+            guard = SafetyGuard()
+            runtime = AgentRuntime(
+                project_dir=str(proj),
+                provider=MockLlmProvider(),
+                interlock=HarnessInterlock(mode="interactive", safety_guard=guard),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=guard,
+                persist_sessions=False,
+            )
+            bridge = RpcBridge(runtime)
+
+            r_hex = bridge.handle_request(
+                {
+                    "id": 501,
+                    "method": "probe",
+                    "params": {"action": "rtt_write", "command": "01 03 00 00 00 02 C4 0B", "hex_mode": True},
+                }
+            )
+            self.assertTrue(r_hex["ok"], msg=r_hex)
+            self.assertEqual(r_hex["result"]["written_bytes"], 8)
+            self.assertTrue(r_hex["result"]["hex_mode"])
+
+            r_bad = bridge.handle_request(
+                {"id": 502, "method": "probe", "params": {"action": "rtt_write", "command": "01 GG", "hex_mode": True}}
+            )
+            self.assertFalse(r_bad["ok"])
+
+            r_crlf = bridge.handle_request(
+                {
+                    "id": 503,
+                    "method": "probe",
+                    "params": {"action": "rtt_write", "command": "status", "append_crlf": True},
+                }
+            )
+            self.assertTrue(r_crlf["ok"], msg=r_crlf)
+            self.assertEqual(r_crlf["result"]["written_bytes"], 8)  # "status\r\n"
+
+
+class TestChatProRpc(unittest.TestCase):
+    def test_multimodal_provider_formatting(self) -> None:
+        from mcu_harness.agent.llm import (
+            AnthropicProvider,
+            GeminiProvider,
+            OpenAICompatProvider,
+            OpenAIResponsesProvider,
+        )
+
+        msgs = [
+            {
+                "role": "user",
+                "content": "Check schematic",
+                "attachments": [
+                    {
+                        "name": "sch.png",
+                        "mime_type": "image/png",
+                        "data_base64": "AAAA",
+                    }
+                ],
+            }
+        ]
+        oai_msgs = OpenAICompatProvider(api_key="k")._build_messages(msgs, "")
+        self.assertIsInstance(oai_msgs[0]["content"], list)
+        self.assertEqual(oai_msgs[0]["content"][1]["type"], "image_url")
+        self.assertEqual(oai_msgs[0]["content"][1]["image_url"]["url"], "data:image/png;base64,AAAA")
+
+        resp_sys, resp_items = OpenAIResponsesProvider(api_key="k")._build_input(msgs, "")
+        self.assertEqual(resp_sys, "")
+        self.assertEqual(resp_items[0]["content"][1]["type"], "input_image")
+        self.assertEqual(resp_items[0]["content"][1]["image_url"], "data:image/png;base64,AAAA")
+
+        anth_sys, anth_msgs = AnthropicProvider(api_key="k")._build_messages(msgs, "")
+        self.assertEqual(anth_sys, "")
+        self.assertEqual(anth_msgs[0]["content"][0]["type"], "image")
+        self.assertEqual(anth_msgs[0]["content"][0]["source"]["data"], "AAAA")
+
+        gem_sys, gem_contents = GeminiProvider(api_key="k")._build_contents(msgs, "")
+        self.assertEqual(gem_sys, "")
+        self.assertEqual(gem_contents[0]["parts"][1]["inlineData"]["mimeType"], "image/png")
+        self.assertEqual(gem_contents[0]["parts"][1]["inlineData"]["data"], "AAAA")
+
+        # Without attachments, OpenAICompat keeps string content
+        plain = OpenAICompatProvider(api_key="k")._build_messages([{"role": "user", "content": "hi"}], "")
+        self.assertEqual(plain[0]["content"], "hi")
+
+    def test_mentions_diff_revert_compact_and_image_turn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _create_temp_mcu_project(Path(tmp), name="STM32H563ZI")
+            src_file = proj / "src" / "main.c"
+            src_file.parent.mkdir(parents=True, exist_ok=True)
+            src_file.write_text("int speed = 100;\n", encoding="utf-8")
+
+            captured_calls: list[list[dict[str, Any]]] = []
+
+            def _mock_script(messages: list[dict[str, Any]], _sys: str, _tools: Any) -> LlmResponse:
+                captured_calls.append([dict(m) for m in messages])
+                if len(captured_calls) == 1:
+                    return LlmResponse(
+                        text="",
+                        tool_calls=[
+                            ToolCall(
+                                id="tc_edit",
+                                name="edit_file",
+                                arguments={"path": "src/main.c", "old_text": "int speed = 100;", "new_text": "int speed = 250;"},
+                            ),
+                            ToolCall(
+                                id="tc_write",
+                                name="write_file",
+                                arguments={"path": "src/new_cfg.h", "content": "#define PWM_HZ 20000\n", "overwrite": True},
+                            ),
+                        ],
+                    )
+                return LlmResponse(text="Updated speed and header.")
+
+            pm = ProbeManager()
+            guard = SafetyGuard()
+            runtime = AgentRuntime(
+                project_dir=str(proj),
+                provider=MockLlmProvider(responses=_mock_script),
+                interlock=HarnessInterlock(mode="auto_safe", safety_guard=guard),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=guard,
+                persist_sessions=True,
+            )
+            bridge = RpcBridge(runtime)
+
+            # 1. Context suggest lists builtins + project files
+            sug = bridge.handle_request({"id": 601, "method": "context_suggest", "params": {"query": "main", "kind": "all"}})
+            self.assertTrue(sug["ok"], msg=sug)
+            tokens = [item["token"] for item in sug["result"]["items"]]
+            self.assertIn("@file:src/main.c", tokens)
+
+            sug_builtin = bridge.handle_request({"id": 602, "method": "context_suggest", "params": {"query": "rt", "kind": "builtin"}})
+            self.assertTrue(sug_builtin["ok"], msg=sug_builtin)
+            builtin_toks = [x["token"] for x in sug_builtin["result"]["items"]]
+            self.assertIn("@rtos", builtin_toks)
+            self.assertIn("@rtt", builtin_toks)
+
+            # 2. Run turn with image attachment and @file mention (synchronous via run_turn for deterministic check)
+            res = runtime.run_turn(
+                "Please update @file:src/main.c and create new_cfg.h",
+                attachments=[{"name": "board.png", "mime_type": "image/png", "data_base64": "AQID"}],
+            )
+            self.assertEqual(res.text, "Updated speed and header.")
+            self.assertIn("int speed = 100;", captured_calls[0][0]["content"])
+            self.assertEqual(captured_calls[0][0]["attachments"][0]["data_base64"], "AQID")
+
+            # Verify JSONL session file redacted base64
+            sess_file = proj / ".mcu-harness" / "sessions" / f"{runtime.session_id}.jsonl"
+            self.assertTrue(sess_file.is_file())
+            self.assertNotIn("AQID", sess_file.read_text(encoding="utf-8"))
+
+            # 3. Changes RPC lists both files with unified diffs
+            ch_list = bridge.handle_request({"id": 603, "method": "changes", "params": {"action": "list"}})
+            self.assertTrue(ch_list["ok"], msg=ch_list)
+            self.assertEqual(ch_list["result"]["count"], 2)
+            by_path = {c["path"]: c for c in ch_list["result"]["changes"]}
+            self.assertEqual(by_path["src/main.c"]["status"], "modified")
+            self.assertIn("+int speed = 250;", by_path["src/main.c"]["diff"])
+            self.assertEqual(by_path["src/new_cfg.h"]["status"], "created")
+
+            # 4. Revert created file unlinks it; revert modified file restores original text
+            rev1 = bridge.handle_request({"id": 604, "method": "changes", "params": {"action": "revert", "path": "src/new_cfg.h"}})
+            self.assertTrue(rev1["ok"], msg=rev1)
+            self.assertFalse((proj / "src" / "new_cfg.h").exists())
+            self.assertEqual(rev1["result"]["remaining_count"], 1)
+
+            rev2 = bridge.handle_request({"id": 605, "method": "changes", "params": {"action": "revert", "path": "src/main.c"}})
+            self.assertTrue(rev2["ok"], msg=rev2)
+            self.assertEqual(src_file.read_text(encoding="utf-8"), "int speed = 100;\n")
+            self.assertEqual(rev2["result"]["remaining_count"], 0)
+
+            # 5. Compact RPC reduces >4 messages to <=5
+            runtime.messages.extend(
+                [
+                    {"role": "user", "content": "msg 1"},
+                    {"role": "assistant", "content": "ans 1"},
+                    {"role": "user", "content": "msg 2"},
+                    {"role": "assistant", "content": "ans 2"},
+                ]
+            )
+            cmp_res = bridge.handle_request({"id": 606, "method": "compact", "params": {}})
+            self.assertTrue(cmp_res["ok"], msg=cmp_res)
+            self.assertTrue(cmp_res["result"]["compacted"])
+            self.assertEqual(cmp_res["result"]["message_count"], 5)
+
+
+class TestPhase6PluginsAndDiscoveryRpc(unittest.TestCase):
+    def test_usb_probe_discovery_trace_logic_and_hil_rpcs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # 1. Mock sysfs USB tree with J-Link, ST-LINK V3, and CMSIS-DAP
+            sysfs = tmp_path / "usb_devices"
+            for dname, vid, pid, prod, serial in (
+                ("1-1", "1366", "0101", "J-Link PLUS", "601029481"),
+                ("1-2", "0483", "374e", "STLINK-V3", "0034001A4746"),
+                ("1-3", "0d28", "0204", "DAPLink CMSIS-DAP", "DAP123456"),
+                ("1-4", "1d6b", "0002", "xHCI Root Hub", "0000:00:14.0"),
+            ):
+                d = sysfs / dname
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "idVendor").write_text(vid + "\n", encoding="utf-8")
+                (d / "idProduct").write_text(pid + "\n", encoding="utf-8")
+                (d / "product").write_text(prod + "\n", encoding="utf-8")
+                (d / "serial").write_text(serial + "\n", encoding="utf-8")
+
+            proj = _create_temp_mcu_project(tmp_path / "proj", name="STM32H563ZI")
+            hil_dir = proj / "hil"
+            hil_dir.mkdir(parents=True, exist_ok=True)
+            suite_file = hil_dir / "smoke.hil.toml"
+            suite_file.write_text(
+                'name = "Smoke HIL"\n'
+                '[[tests]]\n'
+                'name = "Read SRAM flag"\n'
+                'steps = [\n'
+                '  { op = "assert_memory", address = "0x20000100", eq = "0x12345678", mask = "0xFFFFFFFF" },\n'
+                ']\n'
+                'teardown = [\n'
+                '  { op = "halt" },\n'
+                ']\n',
+                encoding="utf-8",
+            )
+
+            probe = MockProbe(device="STM32H563ZI")
+            probe.connect()
+            # Setup Cortex-M33 CPUID, DWT NUMCOMP=4, incrementing CYCCNT, and SRAM memory
+            probe.write_memory(0xE000ED00, (0x410FD210).to_bytes(4, "little"))
+            probe.write_memory(0xE0001000, ((4 << 28) | 1).to_bytes(4, "little"))
+            probe.write_memory(0xE0001004, (1000).to_bytes(4, "little"))
+            probe.write_memory(0xE000101C, (0x08001200).to_bytes(4, "little"))
+            probe.write_memory(0x20000100, (0x12345678).to_bytes(4, "little"))
+
+            pm = ProbeManager()
+            pm.set_probe(probe)
+            guard = SafetyGuard()
+            runtime = AgentRuntime(
+                project_dir=str(proj),
+                provider=MockLlmProvider(),
+                interlock=HarnessInterlock(mode="interactive", safety_guard=guard),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=guard,
+                persist_sessions=False,
+            )
+            bridge = RpcBridge(runtime)
+
+            # A. Probe USB discover
+            disc = bridge.handle_request({"id": 701, "method": "probe", "params": {"action": "discover", "sysfs_root": str(sysfs)}})
+            self.assertTrue(disc["ok"], msg=disc)
+            serials = {p["serial_no"]: p for p in disc["result"]["probes"]}
+            self.assertIn("601029481", serials)
+            self.assertIn("0034001A4746", serials)
+            self.assertIn("DAP123456", serials)
+            self.assertEqual(serials["601029481"]["backend"], "jlink")
+            self.assertEqual(serials["0034001A4746"]["openocd_interface"], "interface/stlink.cfg")
+
+            # B. DWT Trace RPCs
+            cyc = bridge.handle_request({"id": 702, "method": "trace", "params": {"action": "measure_cycles", "duration_ms": 5}})
+            self.assertTrue(cyc["ok"], msg=cyc)
+            self.assertIn("estimated_mhz", cyc["result"])
+
+            prof_pc = bridge.handle_request({"id": 703, "method": "trace", "params": {"action": "profile_pc", "samples": 4, "interval_ms": 0}})
+            self.assertTrue(prof_pc["ok"], msg=prof_pc)
+            self.assertEqual(prof_pc["result"]["total_samples"], 4)
+
+            wp_set = bridge.handle_request(
+                {"id": 704, "method": "trace", "params": {"action": "set_watchpoint", "target": "0x20000100", "access": "write", "size_bytes": 4}}
+            )
+            self.assertTrue(wp_set["ok"], msg=wp_set)
+            self.assertTrue(wp_set["result"]["active"])
+
+            wp_list = bridge.handle_request({"id": 705, "method": "trace", "params": {"action": "list_watchpoints"}})
+            self.assertTrue(wp_list["ok"], msg=wp_list)
+            self.assertEqual(wp_list["result"]["active_count"], 1)
+
+            wp_clr = bridge.handle_request({"id": 706, "method": "trace", "params": {"action": "clear_watchpoints"}})
+            self.assertTrue(wp_clr["ok"], msg=wp_clr)
+
+            # C. Logic Analyzer CSV RPC
+            csv_txt = "time,CH0,CH1\n0,0,1\n1,1,1\n2,0,1\n3,1,1\n4,0,1\n"
+            log_res = bridge.handle_request(
+                {"id": 707, "method": "logic", "params": {"action": "analyze_csv", "csv_text": csv_txt, "time_unit_s": 0.001}}
+            )
+            self.assertTrue(log_res["ok"], msg=log_res)
+            chans = log_res["result"]["csv_report"]["channels"]
+            self.assertEqual(chans["CH0"]["idle_state"], "TOGGLING")
+            self.assertEqual(chans["CH1"]["idle_state"], "HIGH")
+            self.assertGreater(chans["CH0"]["rising_edges"], 0)
+
+            # D. HIL Suites List & Run RPC
+            suites = bridge.handle_request({"id": 708, "method": "hil", "params": {"action": "list_suites"}})
+            self.assertTrue(suites["ok"], msg=suites)
+            self.assertEqual(suites["result"]["suites"][0]["path"], "hil/smoke.hil.toml")
+
+            hil_run = bridge.handle_request({"id": 709, "method": "hil", "params": {"action": "run", "spec_path": "hil/smoke.hil.toml", "confirmed": False}})
+            self.assertTrue(hil_run["ok"], msg=hil_run)
+            self.assertTrue(hil_run["result"]["passed"])
+            self.assertEqual(hil_run["result"]["passed_tests"], 1)
+
+            # E. read_only interlock blocks hardware trace write & confirmed HIL
+            runtime.interlock.mode = "read_only"
+            wp_blk = bridge.handle_request({"id": 710, "method": "trace", "params": {"action": "set_watchpoint", "target": "0x20000100"}})
+            self.assertFalse(wp_blk["ok"])
+            hil_blk = bridge.handle_request({"id": 711, "method": "hil", "params": {"action": "run", "spec_path": "hil/smoke.hil.toml", "confirmed": True}})
+            self.assertFalse(hil_blk["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()
