@@ -95,6 +95,22 @@ Rectangle {
             TapHandler { onTapped: root.openPluginRequested("probe") }
         }
 
+        // Fault Alert Badge ONLY when connected MCU has active Fault
+        Pill {
+            visible: !!(root.probeObj.connected && root.probeObj.faultActive)
+            compact: true
+            hue: Theme.hueRose
+            dot: true
+            dotPulsing: true
+            clickable: true
+            text: root.probeObj.exceptionName ? String(root.probeObj.exceptionName) : qsTr("HardFault")
+            tooltipText: qsTr("MCU Fault active — click to diagnose crash")
+            onClicked: {
+                Workbench.runCrashDiagnosis(false)
+                root.openPluginRequested("peripherals")
+            }
+        }
+
         Text { text: "·"; font.pixelSize: Theme.textXs; color: Theme.textMuted }
 
         // Interlock mode text link
