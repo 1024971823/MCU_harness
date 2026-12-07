@@ -24,6 +24,8 @@ public:
         QString model;
         QString baseUrl;
         QString apiFormat;
+        QString reasoningEffort;
+        int thinkingBudget = 0;
         QString extraHeaders;
         QString apiKey;
         QString mode = QStringLiteral("interactive");

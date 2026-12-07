@@ -93,6 +93,8 @@ void AppSettings::loadFromStorage() {
     m_model = m_settings.value(QStringLiteral("agent/model"), QString()).toString();
     m_baseUrl = m_settings.value(QStringLiteral("agent/baseUrl"), QString()).toString();
     m_apiFormat = normalizeApiFormat(m_settings.value(QStringLiteral("agent/apiFormat"), QStringLiteral("openai")).toString());
+    m_reasoningEffort = normalizeReasoningEffort(m_settings.value(QStringLiteral("agent/reasoningEffort"), QStringLiteral("auto")).toString());
+    m_thinkingBudget = qBound(0, m_settings.value(QStringLiteral("agent/thinkingBudget"), 0).toInt(), 65536);
     m_extraHeaders.clear(); // Custom headers may carry auth secrets; stored in engine ~/.config/mcu-harness/agent.toml (0600) only
     m_apiKey.clear(); // API keys are never persisted to QSettings; stored in engine ~/.config/mcu-harness/agent.toml (0600) only
     m_accountEmail = m_settings.value(QStringLiteral("account/email"), QString()).toString();
@@ -251,6 +253,44 @@ void AppSettings::setApiFormat(const QString &value) {
         m_apiFormat = norm;
         saveKey(QStringLiteral("agent/apiFormat"), norm);
         emit apiFormatChanged();
+    }
+}
+
+QString AppSettings::normalizeReasoningEffort(const QString &value) {
+    const QString e = value.trimmed().toLower();
+    if (e.isEmpty() || e == QStringLiteral("auto") || e == QStringLiteral("default")) {
+        return QStringLiteral("auto");
+    }
+    if (e == QStringLiteral("off") || e == QStringLiteral("none") || e == QStringLiteral("disabled")) {
+        return QStringLiteral("off");
+    }
+    if (e == QStringLiteral("low") || e == QStringLiteral("minimal")) {
+        return QStringLiteral("low");
+    }
+    if (e == QStringLiteral("medium") || e == QStringLiteral("med")) {
+        return QStringLiteral("medium");
+    }
+    if (e == QStringLiteral("high") || e == QStringLiteral("xhigh") || e == QStringLiteral("max")) {
+        return QStringLiteral("high");
+    }
+    return QStringLiteral("auto");
+}
+
+void AppSettings::setReasoningEffort(const QString &value) {
+    const QString norm = normalizeReasoningEffort(value);
+    if (m_reasoningEffort != norm) {
+        m_reasoningEffort = norm;
+        saveKey(QStringLiteral("agent/reasoningEffort"), norm);
+        emit reasoningEffortChanged();
+    }
+}
+
+void AppSettings::setThinkingBudget(int value) {
+    const int clamped = qBound(0, value, 65536);
+    if (m_thinkingBudget != clamped) {
+        m_thinkingBudget = clamped;
+        saveKey(QStringLiteral("agent/thinkingBudget"), clamped);
+        emit thinkingBudgetChanged();
     }
 }
 
@@ -630,6 +670,8 @@ void AppSettings::resetToDefaults() {
     emit modelChanged();
     emit baseUrlChanged();
     emit apiFormatChanged();
+    emit reasoningEffortChanged();
+    emit thinkingBudgetChanged();
     emit extraHeadersChanged();
     emit apiKeyChanged();
     emit accountChanged();

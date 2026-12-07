@@ -150,6 +150,31 @@ Item {
         return qsTr("Interactive")
     }
 
+    function cycleReasoningEffort() {
+        var levels = ["auto", "low", "medium", "high", "off"]
+        var cur = Workbench.reasoningEffort || "auto"
+        var idx = levels.indexOf(cur)
+        var next = levels[(idx + 1) % levels.length]
+        Workbench.setReasoningEffort(next)
+    }
+
+    readonly property color reasoningEffortHue: {
+        var e = Workbench.reasoningEffort || "auto"
+        if (e === "low") return Theme.hueCyan
+        if (e === "medium") return Theme.accent
+        if (e === "high") return Theme.hueAmber
+        return Theme.textMuted
+    }
+
+    readonly property string reasoningEffortLabel: {
+        var e = Workbench.reasoningEffort || "auto"
+        if (e === "off") return qsTr("Off")
+        if (e === "low") return qsTr("Low")
+        if (e === "medium") return qsTr("Med")
+        if (e === "high") return qsTr("High")
+        return qsTr("Auto")
+    }
+
     readonly property bool canSend: !Workbench.turnRunning &&
         (inputArea.text.trim().length > 0 || (root.pendingAttachments && root.pendingAttachments.length > 0))
     readonly property bool canCompact: Workbench.messagesModel && Workbench.messagesModel.count >= 6 && !Workbench.turnRunning
@@ -579,7 +604,7 @@ Item {
                         }
                     }
 
-                    // Thinking toggle
+                    // Thinking visibility toggle
                     IconButton {
                         buttonSize: 26
                         iconSize: 14
@@ -588,6 +613,40 @@ Item {
                         iconColor: Settings.showThinking ? Theme.accent : Theme.textMuted
                         tooltipText: Settings.showThinking ? qsTr("Hide thinking chain") : qsTr("Show thinking chain")
                         onClicked: Settings.setShowThinking(!Settings.showThinking)
+                    }
+
+                    // Reasoning effort selector
+                    Rectangle {
+                        implicitWidth: effortRow.implicitWidth + Theme.s2 * 2
+                        implicitHeight: 26
+                        radius: Theme.radiusSm
+                        color: effortHover.hovered ? Theme.bgHover : "transparent"
+
+                        HoverHandler { id: effortHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: root.cycleReasoningEffort() }
+
+                        RowLayout {
+                            id: effortRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            StatusDot {
+                                size: 6
+                                color: root.reasoningEffortHue
+                            }
+                            Text {
+                                text: root.reasoningEffortLabel
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXs
+                                font.weight: Theme.weightMedium
+                                color: effortHover.hovered ? Theme.textPrimary : Theme.textSecondary
+                            }
+                        }
+
+                        AppToolTip {
+                            visible: effortHover.hovered
+                            text: qsTr("Thinking effort: %1 (click to cycle)").arg(root.reasoningEffortLabel)
+                        }
                     }
 
                     // Safety interlock selector

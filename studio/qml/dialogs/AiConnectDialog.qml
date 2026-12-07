@@ -18,6 +18,7 @@ AppDialog {
     property string draftModel: Settings.model || ""
     property string draftBaseUrl: Settings.baseUrl || ""
     property string draftApiFormat: Settings.apiFormat || "openai"
+    property string draftReasoningEffort: Settings.reasoningEffort || "auto"
     property string draftApiKey: Settings.apiKey || ""
     property bool draftRememberKey: Settings.rememberKey !== undefined ? Settings.rememberKey : true
 
@@ -50,6 +51,7 @@ AppDialog {
         draftModel = Settings.model || ""
         draftBaseUrl = Settings.baseUrl || ""
         draftApiFormat = Settings.apiFormat || "openai"
+        draftReasoningEffort = Settings.reasoningEffort || "auto"
         draftApiKey = Settings.apiKey || ""
         draftRememberKey = Settings.rememberKey !== undefined ? Settings.rememberKey : true
         draftEmail = Settings.accountEmail || ""
@@ -99,7 +101,8 @@ AppDialog {
             root.draftApiKey,
             root.draftRememberKey,
             root.draftApiFormat,
-            Settings.extraHeaders || ""
+            Settings.extraHeaders || "",
+            root.draftReasoningEffort
         )
     }
 
@@ -399,6 +402,32 @@ AppDialog {
                     root.draftApiKey = text
                     root.validationError = ""
                 }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.s3
+
+            Text {
+                text: qsTr("Reasoning Effort")
+                font.family: Theme.fontSans
+                font.pixelSize: Theme.textSm
+                color: Theme.textSecondary
+            }
+
+            SegmentedControl {
+                Layout.fillWidth: true
+                compact: true
+                currentValue: root.draftReasoningEffort
+                items: [
+                    { value: "auto",   label: qsTr("Auto") },
+                    { value: "off",    label: qsTr("Off") },
+                    { value: "low",    label: qsTr("Low") },
+                    { value: "medium", label: qsTr("Med") },
+                    { value: "high",   label: qsTr("High") }
+                ]
+                onActivated: function(val) { root.draftReasoningEffort = val }
             }
         }
 

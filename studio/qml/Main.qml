@@ -600,6 +600,12 @@ ApplicationWindow {
             else if (actionId === "compactContext") {
                 Workbench.compactConversation()
             }
+            else if (actionId === "cycleReasoning") {
+                var levels = ["auto", "low", "medium", "high", "off"]
+                var cur = Workbench.reasoningEffort || "auto"
+                var idx = levels.indexOf(cur)
+                Workbench.setReasoningEffort(levels[(idx + 1) % levels.length])
+            }
             else if (actionId === "reviewChanges") {
                 win.openPage(0)
                 if (chatPg.changesDrawer) chatPg.changesDrawer.open()

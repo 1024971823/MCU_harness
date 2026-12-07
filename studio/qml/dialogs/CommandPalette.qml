@@ -88,6 +88,7 @@ AppDialog {
 
         out.push({ category: qsTr("Workspace"), icon: Icons.squarePen,  hue: Theme.brandB,     label: qsTr("New Chat"),                   shortcut: "Ctrl+N", action: "newSession",        payload: null })
         out.push({ category: qsTr("Workspace"), icon: Icons.fileDiff,   hue: Theme.accent,     label: qsTr("Review AI File Changes"),     shortcut: "",       action: "reviewChanges",     payload: null })
+        out.push({ category: qsTr("Workspace"), icon: Icons.brain,      hue: Theme.hueViolet,  label: qsTr("Cycle Reasoning Effort"),     shortcut: "",       action: "cycleReasoning",    payload: null })
         out.push({ category: qsTr("Workspace"), icon: Icons.minimize2,  hue: Theme.hueIndigo,  label: qsTr("Compact Conversation Context"), shortcut: "",     action: "compactContext",    payload: null })
         out.push({ category: qsTr("Workspace"), icon: Icons.folderOpen, hue: Theme.hueAmber,   label: qsTr("Open Project Directory..."),  shortcut: "Ctrl+O", action: "openProject",       payload: null })
         out.push({ category: qsTr("View"),      icon: Icons.panelLeft,  hue: Theme.hueSky,     label: qsTr("Toggle Threads Sidebar"),     shortcut: "Ctrl+B", action: "toggleThreads",     payload: null })

@@ -245,6 +245,12 @@ void EngineClient::spawnProcess() {
     if (!m_config.apiFormat.trimmed().isEmpty()) {
         args << QStringLiteral("--api-format") << m_config.apiFormat.trimmed();
     }
+    if (!m_config.reasoningEffort.trimmed().isEmpty()) {
+        args << QStringLiteral("--reasoning-effort") << m_config.reasoningEffort.trimmed();
+    }
+    if (m_config.thinkingBudget > 0) {
+        args << QStringLiteral("--thinking-budget") << QString::number(m_config.thinkingBudget);
+    }
     if (!m_config.apiKey.trimmed().isEmpty()) {
         args << QStringLiteral("--api-key") << m_config.apiKey.trimmed();
     }

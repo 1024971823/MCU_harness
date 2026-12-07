@@ -125,6 +125,8 @@ WorkbenchController::WorkbenchController(AppSettings *settings,
         m_provider = m_settings->provider();
         m_model = m_settings->model();
         m_apiFormat = m_settings->apiFormat();
+        m_reasoningEffort = m_settings->reasoningEffort();
+        m_thinkingBudget = m_settings->thinkingBudget();
         m_baseUrl = m_settings->baseUrl();
         m_interlockMode = m_settings->interlockMode();
         m_watchExprs = m_settings->watchExpressions();
@@ -327,6 +329,8 @@ void WorkbenchController::startEngine() {
         cfg.model = m_settings->model();
         cfg.baseUrl = m_settings->baseUrl();
         cfg.apiFormat = m_settings->apiFormat();
+        cfg.reasoningEffort = m_settings->reasoningEffort();
+        cfg.thinkingBudget = m_settings->thinkingBudget();
         cfg.extraHeaders = m_settings->extraHeaders();
         cfg.apiKey = m_settings->apiKey();
         cfg.mode = m_settings->interlockMode();
@@ -437,6 +441,9 @@ void WorkbenchController::onEngineReady(const QJsonObject &data) {
     m_provider = data.value(QStringLiteral("provider")).toString();
     m_model = data.value(QStringLiteral("model")).toString();
     m_apiFormat = data.value(QStringLiteral("api_format")).toString(QStringLiteral("openai"));
+    m_reasoningEffort = AppSettings::normalizeReasoningEffort(
+        data.value(QStringLiteral("reasoning_effort")).toString(m_reasoningEffort));
+    m_thinkingBudget = qBound(0, data.value(QStringLiteral("thinking_budget")).toInt(m_thinkingBudget), 65536);
     m_baseUrl = data.value(QStringLiteral("base_url")).toString();
     m_llmConfigured = data.value(QStringLiteral("llm_configured")).toBool(true);
     m_llmConfigError = data.value(QStringLiteral("llm_error")).toString();
@@ -684,6 +691,13 @@ void WorkbenchController::applyTelemetrySnapshot(const QJsonObject &snap) {
     const QString newProv = snap.value(QStringLiteral("provider")).toString();
     const QString newModel = snap.value(QStringLiteral("model")).toString();
     const QString newFmt = snap.value(QStringLiteral("api_format")).toString();
+    const QString rawEffort = snap.contains(QStringLiteral("reasoning_effort"))
+        ? AppSettings::normalizeReasoningEffort(snap.value(QStringLiteral("reasoning_effort")).toString())
+        : QString();
+    const bool hasBudget = snap.contains(QStringLiteral("thinking_budget"));
+    const int newBudget = hasBudget
+        ? qBound(0, snap.value(QStringLiteral("thinking_budget")).toInt(m_thinkingBudget), 65536)
+        : m_thinkingBudget;
     const QString newUrl = snap.value(QStringLiteral("base_url")).toString();
     const QString newMode = snap.value(QStringLiteral("interlock_mode")).toString();
     const bool hasLlmFlag = snap.contains(QStringLiteral("llm_configured"));
@@ -692,12 +706,16 @@ void WorkbenchController::applyTelemetrySnapshot(const QJsonObject &snap) {
     if ((!newProv.isEmpty() && newProv != m_provider) ||
         (!newModel.isEmpty() && newModel != m_model) ||
         (!newFmt.isEmpty() && newFmt != m_apiFormat) ||
+        (!rawEffort.isEmpty() && rawEffort != m_reasoningEffort) ||
+        (hasBudget && newBudget != m_thinkingBudget) ||
         (!newUrl.isEmpty() && newUrl != m_baseUrl) ||
         (hasLlmFlag && (newLlmConfigured != m_llmConfigured || newLlmErr != m_llmConfigError)) ||
         (!newMode.isEmpty() && newMode != m_interlockMode)) {
         if (!newProv.isEmpty()) m_provider = newProv;
         if (!newModel.isEmpty()) m_model = newModel;
         if (!newFmt.isEmpty()) m_apiFormat = newFmt;
+        if (!rawEffort.isEmpty()) m_reasoningEffort = rawEffort;
+        if (hasBudget) m_thinkingBudget = newBudget;
         if (!newUrl.isEmpty()) m_baseUrl = newUrl;
         if (hasLlmFlag) {
             m_llmConfigured = newLlmConfigured;
@@ -2759,19 +2777,29 @@ void WorkbenchController::applyModelConfig(const QString &provider,
                                            const QString &apiKey,
                                            bool saveUserConfig,
                                            const QString &apiFormat,
-                                           const QString &extraHeaders) {
+                                           const QString &extraHeaders,
+                                           const QString &reasoningEffort,
+                                           int thinkingBudget) {
     const QString cleanProv = provider.trimmed().isEmpty() ? QStringLiteral("openai") : provider.trimmed();
     const QString cleanModel = model.trimmed();
     const QString cleanUrl = baseUrl.trimmed();
     const QString cleanKey = apiKey.trimmed();
     const QString cleanFmt = normalizeApiFormat(apiFormat);
     const QString cleanHeaders = extraHeaders.trimmed();
+    const QString effEffort = reasoningEffort.trimmed().isEmpty()
+        ? (m_settings ? m_settings->reasoningEffort() : m_reasoningEffort)
+        : AppSettings::normalizeReasoningEffort(reasoningEffort);
+    const int effBudget = thinkingBudget >= 0
+        ? qBound(0, thinkingBudget, 65536)
+        : (m_settings ? m_settings->thinkingBudget() : m_thinkingBudget);
 
     if (m_settings) {
         m_settings->setProvider(cleanProv);
         m_settings->setModel(cleanModel);
         m_settings->setBaseUrl(cleanUrl);
         m_settings->setApiFormat(cleanFmt);
+        m_settings->setReasoningEffort(effEffort);
+        m_settings->setThinkingBudget(effBudget);
         m_settings->setExtraHeaders(cleanHeaders);
         m_settings->setRememberKey(saveUserConfig);
         m_settings->setApiKey(cleanKey);
@@ -2781,6 +2809,8 @@ void WorkbenchController::applyModelConfig(const QString &provider,
     m_provider = cleanProv;
     m_model = cleanModel;
     m_apiFormat = cleanFmt;
+    m_reasoningEffort = effEffort;
+    m_thinkingBudget = effBudget;
     m_baseUrl = cleanUrl;
     emit configChanged();
 
@@ -2788,6 +2818,8 @@ void WorkbenchController::applyModelConfig(const QString &provider,
         QJsonObject params;
         params.insert(QStringLiteral("provider"), cleanProv);
         params.insert(QStringLiteral("api_format"), cleanFmt);
+        params.insert(QStringLiteral("reasoning_effort"), effEffort);
+        params.insert(QStringLiteral("thinking_budget"), effBudget);
         if (!cleanModel.isEmpty()) {
             params.insert(QStringLiteral("model"), cleanModel);
         }
@@ -2806,6 +2838,13 @@ void WorkbenchController::applyModelConfig(const QString &provider,
                 m_provider = res.value(QStringLiteral("provider")).toString(m_provider);
                 m_model = res.value(QStringLiteral("model")).toString(m_model);
                 m_apiFormat = res.value(QStringLiteral("api_format")).toString(m_apiFormat);
+                if (res.contains(QStringLiteral("reasoning_effort"))) {
+                    m_reasoningEffort = AppSettings::normalizeReasoningEffort(
+                        res.value(QStringLiteral("reasoning_effort")).toString());
+                }
+                if (res.contains(QStringLiteral("thinking_budget"))) {
+                    m_thinkingBudget = qBound(0, res.value(QStringLiteral("thinking_budget")).toInt(m_thinkingBudget), 65536);
+                }
                 m_baseUrl = res.value(QStringLiteral("base_url")).toString(m_baseUrl);
                 m_llmConfigured = res.value(QStringLiteral("llm_configured")).toBool(true);
                 m_llmConfigError = res.value(QStringLiteral("llm_error")).toString();
@@ -2820,6 +2859,45 @@ void WorkbenchController::applyModelConfig(const QString &provider,
         m_llmConfigError.clear();
         emit configChanged();
         emit modelConfigApplied(true, QString());
+    }
+}
+
+void WorkbenchController::setReasoningEffort(const QString &effort, int thinkingBudget) {
+    const QString normEffort = AppSettings::normalizeReasoningEffort(effort);
+    const int nextBudget = thinkingBudget >= 0 ? qBound(0, thinkingBudget, 65536) : m_thinkingBudget;
+    if (m_settings) {
+        m_settings->setReasoningEffort(normEffort);
+        if (thinkingBudget >= 0) {
+            m_settings->setThinkingBudget(nextBudget);
+        }
+    }
+    m_reasoningEffort = normEffort;
+    if (thinkingBudget >= 0) {
+        m_thinkingBudget = nextBudget;
+    }
+    emit configChanged();
+
+    if (m_engine->isRunning()) {
+        QJsonObject params;
+        params.insert(QStringLiteral("reasoning_effort"), normEffort);
+        if (thinkingBudget >= 0) {
+            params.insert(QStringLiteral("thinking_budget"), nextBudget);
+        }
+        if (m_settings && m_settings->rememberKey()) {
+            params.insert(QStringLiteral("save_user_config"), true);
+        }
+        m_engine->sendRequest(QStringLiteral("configure"), params, [this](bool ok, const QJsonObject &res, const QString &) {
+            if (ok) {
+                if (res.contains(QStringLiteral("reasoning_effort"))) {
+                    m_reasoningEffort = AppSettings::normalizeReasoningEffort(
+                        res.value(QStringLiteral("reasoning_effort")).toString());
+                }
+                if (res.contains(QStringLiteral("thinking_budget"))) {
+                    m_thinkingBudget = qBound(0, res.value(QStringLiteral("thinking_budget")).toInt(m_thinkingBudget), 65536);
+                }
+                emit configChanged();
+            }
+        });
     }
 }
 

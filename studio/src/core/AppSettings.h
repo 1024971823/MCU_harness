@@ -15,6 +15,8 @@ class AppSettings : public QObject {
     Q_PROPERTY(QString model READ model WRITE setModel NOTIFY modelChanged)
     Q_PROPERTY(QString baseUrl READ baseUrl WRITE setBaseUrl NOTIFY baseUrlChanged)
     Q_PROPERTY(QString apiFormat READ apiFormat WRITE setApiFormat NOTIFY apiFormatChanged)
+    Q_PROPERTY(QString reasoningEffort READ reasoningEffort WRITE setReasoningEffort NOTIFY reasoningEffortChanged)
+    Q_PROPERTY(int thinkingBudget READ thinkingBudget WRITE setThinkingBudget NOTIFY thinkingBudgetChanged)
     Q_PROPERTY(QString extraHeaders READ extraHeaders WRITE setExtraHeaders NOTIFY extraHeadersChanged)
     Q_PROPERTY(QString apiKey READ apiKey WRITE setApiKey NOTIFY apiKeyChanged)
     Q_PROPERTY(QString accountEmail READ accountEmail WRITE setAccountEmail NOTIFY accountChanged)
@@ -83,6 +85,13 @@ public:
 
     QString apiFormat() const { return m_apiFormat; }
     void setApiFormat(const QString &value);
+
+    QString reasoningEffort() const { return m_reasoningEffort; }
+    Q_INVOKABLE void setReasoningEffort(const QString &value);
+    static QString normalizeReasoningEffort(const QString &value);
+
+    int thinkingBudget() const { return m_thinkingBudget; }
+    Q_INVOKABLE void setThinkingBudget(int value);
 
     QString extraHeaders() const { return m_extraHeaders; }
     void setExtraHeaders(const QString &value);
@@ -217,6 +226,8 @@ signals:
     void modelChanged();
     void baseUrlChanged();
     void apiFormatChanged();
+    void reasoningEffortChanged();
+    void thinkingBudgetChanged();
     void extraHeadersChanged();
     void apiKeyChanged();
     void accountChanged();
@@ -267,6 +278,8 @@ private:
     QString m_model;
     QString m_baseUrl;
     QString m_apiFormat = QStringLiteral("openai");
+    QString m_reasoningEffort = QStringLiteral("auto");
+    int m_thinkingBudget = 0;
     QString m_extraHeaders;
     QString m_apiKey;
     QString m_accountEmail;

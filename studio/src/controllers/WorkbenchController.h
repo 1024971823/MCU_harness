@@ -36,6 +36,8 @@ class WorkbenchController : public QObject {
     Q_PROPERTY(QString provider READ provider NOTIFY configChanged)
     Q_PROPERTY(QString model READ model NOTIFY configChanged)
     Q_PROPERTY(QString apiFormat READ apiFormat NOTIFY configChanged)
+    Q_PROPERTY(QString reasoningEffort READ reasoningEffort NOTIFY configChanged)
+    Q_PROPERTY(int thinkingBudget READ thinkingBudget NOTIFY configChanged)
     Q_PROPERTY(QString baseUrl READ baseUrl NOTIFY configChanged)
     Q_PROPERTY(bool llmConfigured READ llmConfigured NOTIFY configChanged)
     Q_PROPERTY(QString llmConfigError READ llmConfigError NOTIFY configChanged)
@@ -114,6 +116,8 @@ public:
     QString provider() const { return m_provider; }
     QString model() const { return m_model; }
     QString apiFormat() const { return m_apiFormat; }
+    QString reasoningEffort() const { return m_reasoningEffort; }
+    int thinkingBudget() const { return m_thinkingBudget; }
     QString baseUrl() const { return m_baseUrl; }
     bool llmConfigured() const { return m_llmConfigured; }
     QString llmConfigError() const { return m_llmConfigError; }
@@ -297,7 +301,10 @@ public:
                                       const QString &apiKey,
                                       bool saveUserConfig = false,
                                       const QString &apiFormat = QStringLiteral("openai"),
-                                      const QString &extraHeaders = QString());
+                                      const QString &extraHeaders = QString(),
+                                      const QString &reasoningEffort = QString(),
+                                      int thinkingBudget = -1);
+    Q_INVOKABLE void setReasoningEffort(const QString &effort, int thinkingBudget = -1);
     Q_INVOKABLE void testModelConnection(const QString &provider,
                                          const QString &model,
                                          const QString &baseUrl,
@@ -440,6 +447,8 @@ private:
     QString m_provider;
     QString m_model;
     QString m_apiFormat = QStringLiteral("openai");
+    QString m_reasoningEffort = QStringLiteral("auto");
+    int m_thinkingBudget = 0;
     QString m_baseUrl;
     bool m_llmConfigured = false;
     QString m_llmConfigError;

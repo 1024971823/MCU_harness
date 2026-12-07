@@ -22,6 +22,8 @@ Item {
     property string draftModel: Settings.model || ""
     property string draftBaseUrl: Settings.baseUrl || ""
     property string draftApiFormat: Settings.apiFormat || "openai"
+    property string draftReasoningEffort: Settings.reasoningEffort || "auto"
+    property string draftThinkingBudget: String(Settings.thinkingBudget || 0)
     property string draftExtraHeaders: Settings.extraHeaders || ""
     property string draftApiKey: Settings.apiKey || ""
     property bool draftRememberKey: Settings.rememberKey !== undefined ? Settings.rememberKey : true
@@ -31,6 +33,8 @@ Item {
         draftModel = Settings.model || ""
         draftBaseUrl = Settings.baseUrl || ""
         draftApiFormat = Settings.apiFormat || "openai"
+        draftReasoningEffort = Settings.reasoningEffort || "auto"
+        draftThinkingBudget = String(Settings.thinkingBudget || 0)
         draftExtraHeaders = Settings.extraHeaders || ""
         draftApiKey = Settings.apiKey || ""
         draftRememberKey = Settings.rememberKey !== undefined ? Settings.rememberKey : true
@@ -45,6 +49,8 @@ Item {
         function onModelChanged() { root.draftModel = Settings.model || "" }
         function onBaseUrlChanged() { root.draftBaseUrl = Settings.baseUrl || "" }
         function onApiFormatChanged() { root.draftApiFormat = Settings.apiFormat || "openai" }
+        function onReasoningEffortChanged() { root.draftReasoningEffort = Settings.reasoningEffort || "auto" }
+        function onThinkingBudgetChanged() { root.draftThinkingBudget = String(Settings.thinkingBudget || 0) }
         function onExtraHeadersChanged() { root.draftExtraHeaders = Settings.extraHeaders || "" }
         function onApiKeyChanged() { root.draftApiKey = Settings.apiKey || "" }
         function onRememberKeyChanged() { root.draftRememberKey = Settings.rememberKey !== undefined ? Settings.rememberKey : true }
@@ -938,6 +944,48 @@ Item {
                                 }
                             }
 
+                            SettingRow {
+                                title: qsTr("Reasoning Effort")
+                                description: qsTr("Adjust model thinking depth across OpenAI, Anthropic, Gemini, and reasoning gateways (Auto keeps upstream default)")
+                                keywords: "reasoning thinking effort depth budget cot"
+                                filterText: root.searchFilter
+
+                                SegmentedControl {
+                                    compact: true
+                                    Layout.preferredWidth: 320
+                                    currentValue: root.draftReasoningEffort
+                                    items: [
+                                        { value: "auto",   label: qsTr("Auto") },
+                                        { value: "off",    label: qsTr("Off") },
+                                        { value: "low",    label: qsTr("Low") },
+                                        { value: "medium", label: qsTr("Med") },
+                                        { value: "high",   label: qsTr("High") }
+                                    ]
+                                    onActivated: function(val) { root.draftReasoningEffort = val }
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                visible: (root.draftApiFormat === "anthropic" || root.draftApiFormat === "gemini") && root.draftReasoningEffort !== "off"
+                                spacing: 0
+
+                                SettingRow {
+                                    title: qsTr("Thinking Token Budget")
+                                    description: qsTr("Optional explicit token budget for Anthropic / Gemini (0 uses effort preset)")
+                                    keywords: "thinking budget tokens anthropic gemini"
+                                    filterText: root.searchFilter
+
+                                    AppTextField {
+                                        Layout.preferredWidth: 160
+                                        monospace: true
+                                        placeholderText: qsTr("0 = effort preset")
+                                        text: root.draftThinkingBudget
+                                        onTextEdited: root.draftThinkingBudget = text
+                                    }
+                                }
+                            }
+
                             Rectangle {
                                 objectName: "settingsConnTestBanner"
                                 visible: !!(Settings.connectionTestResult && Settings.connectionTestResult.length > 0)
@@ -1016,7 +1064,8 @@ Item {
                                             root.openToast(qsTr("Please enter an http(s):// Base URL for Custom API"), "danger")
                                             return
                                         }
-                                        Workbench.applyModelConfig(root.draftProvider, root.draftModel, root.draftBaseUrl, root.draftApiKey, root.draftRememberKey, root.draftApiFormat, root.draftExtraHeaders)
+                                        var parsedBudget = Math.max(0, parseInt(root.draftThinkingBudget, 10) || 0)
+                                        Workbench.applyModelConfig(root.draftProvider, root.draftModel, root.draftBaseUrl, root.draftApiKey, root.draftRememberKey, root.draftApiFormat, root.draftExtraHeaders, root.draftReasoningEffort, parsedBudget)
                                     }
                                 }
                             }
