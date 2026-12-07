@@ -35,10 +35,12 @@ from mcu_harness.agent.interlock import (
 )
 from mcu_harness.agent.llm import (
     VALID_API_FORMATS,
+    VALID_REASONING_EFFORTS,
     LlmError,
     LlmProvider,
     UnconfiguredLlmProvider,
     _normalize_extra_headers,
+    _normalize_reasoning_effort,
     create_provider,
     list_provider_models,
 )
@@ -139,6 +141,8 @@ def _write_user_agent_config(
     base_url: str | None = None,
     api_key: str | None = None,
     api_format: str | None = None,
+    reasoning_effort: str | None = None,
+    thinking_budget: int | None = None,
     extra_headers: dict[str, str] | None = None,
 ) -> Path:
     """将 `[agent]` 配置写入 TOML 文件并强制设置 `0o600` 权限。"""
@@ -157,6 +161,13 @@ def _write_user_agent_config(
             sval = str(val).strip()
             if sval:
                 lines.append(f'{key} = "{_toml_escape(sval)}"')
+
+    if reasoning_effort is not None:
+        norm_effort = _normalize_reasoning_effort(reasoning_effort)
+        lines.append(f'reasoning_effort = "{_toml_escape(norm_effort)}"')
+
+    if thinking_budget is not None and int(thinking_budget) > 0:
+        lines.append(f"thinking_budget = {int(thinking_budget)}")
 
     clean_headers = _normalize_extra_headers(extra_headers) if extra_headers else {}
     if clean_headers:
@@ -351,6 +362,10 @@ class RpcBridge:
             "model": self.runtime.provider.model,
             "api_format": getattr(self.runtime.provider, "api_format", "openai"),
             "base_url": getattr(self.runtime.provider, "base_url", ""),
+            "reasoning_effort": _normalize_reasoning_effort(
+                getattr(self.runtime.provider, "reasoning_effort", "auto")
+            ),
+            "thinking_budget": max(0, int(getattr(self.runtime.provider, "thinking_budget", 0) or 0)),
             "llm_configured": bool(getattr(self.runtime.provider, "configured", True)),
             "llm_error": str(getattr(self.runtime.provider, "reason", "")),
             "interlock_mode": self.runtime.interlock.mode,
@@ -1550,6 +1565,22 @@ class RpcBridge:
         api_format_arg = params.get("api_format")
         has_extra_headers_param = "extra_headers" in params and params.get("extra_headers") is not None
         extra_headers_arg = params.get("extra_headers")
+        reasoning_effort_arg = params.get("reasoning_effort")
+        has_effort_param = reasoning_effort_arg is not None
+        eff_req_effort = (
+            _normalize_reasoning_effort(reasoning_effort_arg)
+            if has_effort_param
+            else _normalize_reasoning_effort(getattr(self.runtime.provider, "reasoning_effort", "auto"))
+        )
+        thinking_budget_arg = params.get("thinking_budget")
+        has_budget_param = thinking_budget_arg is not None
+        if has_budget_param:
+            try:
+                eff_req_budget = max(0, int(thinking_budget_arg))
+            except (TypeError, ValueError) as exc:
+                raise RpcError(f"Invalid thinking_budget: {thinking_budget_arg!r}") from exc
+        else:
+            eff_req_budget = max(0, int(getattr(self.runtime.provider, "thinking_budget", 0) or 0))
 
         if has_extra_headers_param and extra_headers_arg in ("", {}):
             os.environ.pop("MCU_AGENT_EXTRA_HEADERS", None)
@@ -1562,9 +1593,15 @@ class RpcBridge:
             new_provider = UnconfiguredLlmProvider(
                 provider_name="unconfigured",
                 reason="Signed out; connect an API key or sign in to continue.",
+                reasoning_effort=eff_req_effort,
+                thinking_budget=eff_req_budget,
             )
         elif use_mock:
-            new_provider = _build_demo_mock_provider(model=str(model_arg).strip() if model_arg else None)
+            new_provider = _build_demo_mock_provider(
+                model=str(model_arg).strip() if model_arg else None,
+                reasoning_effort=eff_req_effort,
+                thinking_budget=eff_req_budget,
+            )
         elif (
             mock_llm is False
             or any(
@@ -1586,9 +1623,16 @@ class RpcBridge:
                 api_key=eff_key,
                 base_url=str(base_url_arg).strip() if base_url_arg else None,
                 api_format=str(api_format_arg).strip() if api_format_arg else None,
+                reasoning_effort=eff_req_effort,
+                thinking_budget=eff_req_budget,
                 extra_headers=extra_headers_arg if has_extra_headers_param else None,
                 project_dir=target_project_dir,
             )
+        elif has_effort_param or has_budget_param:
+            if has_effort_param:
+                setattr(self.runtime.provider, "reasoning_effort", eff_req_effort)
+            if has_budget_param:
+                setattr(self.runtime.provider, "thinking_budget", eff_req_budget)
 
         save_cfg = bool(params.get("save_user_config", False))
         saved_path: Path | None = None
@@ -1631,6 +1675,12 @@ class RpcBridge:
                     if has_extra_headers_param
                     else getattr(eff_provider_obj, "extra_headers", None)
                 )
+                eff_cfg_effort = _normalize_reasoning_effort(
+                    getattr(eff_provider_obj, "reasoning_effort", eff_req_effort)
+                )
+                eff_cfg_budget = max(
+                    0, int(getattr(eff_provider_obj, "thinking_budget", eff_req_budget) or 0)
+                )
                 saved_path = _write_user_agent_config(
                     cfg_target,
                     provider=eff_provider_name,
@@ -1638,6 +1688,8 @@ class RpcBridge:
                     base_url=eff_base_url,
                     api_key=eff_api_key,
                     api_format=eff_api_format,
+                    reasoning_effort=eff_cfg_effort,
+                    thinking_budget=eff_cfg_budget,
                     extra_headers=eff_extra_headers,
                 )
 
@@ -1656,6 +1708,10 @@ class RpcBridge:
             "model": self.runtime.provider.model,
             "api_format": getattr(self.runtime.provider, "api_format", "openai"),
             "base_url": getattr(self.runtime.provider, "base_url", ""),
+            "reasoning_effort": _normalize_reasoning_effort(
+                getattr(self.runtime.provider, "reasoning_effort", "auto")
+            ),
+            "thinking_budget": max(0, int(getattr(self.runtime.provider, "thinking_budget", 0) or 0)),
             "llm_configured": bool(getattr(self.runtime.provider, "configured", True)),
             "llm_error": str(getattr(self.runtime.provider, "reason", "")),
             "interlock_mode": self.runtime.interlock.mode,
@@ -2010,6 +2066,12 @@ def serve_stdio(
                     "model": bridge.runtime.provider.model,
                     "api_format": getattr(bridge.runtime.provider, "api_format", "openai"),
                     "base_url": getattr(bridge.runtime.provider, "base_url", ""),
+                    "reasoning_effort": _normalize_reasoning_effort(
+                        getattr(bridge.runtime.provider, "reasoning_effort", "auto")
+                    ),
+                    "thinking_budget": max(
+                        0, int(getattr(bridge.runtime.provider, "thinking_budget", 0) or 0)
+                    ),
                     "llm_configured": bool(getattr(bridge.runtime.provider, "configured", True)),
                     "llm_error": str(getattr(bridge.runtime.provider, "reason", "")),
                     "interlock_mode": bridge.runtime.interlock.mode,
@@ -2067,6 +2129,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="custom Provider 兼容协议格式（openai/openai_responses/anthropic/gemini）",
     )
     parser.add_argument(
+        "--reasoning-effort",
+        choices=list(VALID_REASONING_EFFORTS),
+        default=None,
+        help="思考强度（auto/off/low/medium/high）",
+    )
+    parser.add_argument(
+        "--thinking-budget",
+        type=int,
+        default=None,
+        help="Anthropic/Gemini 显式思考 token 预算（>0 时覆盖预设）",
+    )
+    parser.add_argument(
         "--header",
         action="append",
         default=None,
@@ -2091,7 +2165,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     project_dir = str(Path(args.project_dir).expanduser().resolve())
 
     if args.mock_llm:
-        provider: LlmProvider = _build_demo_mock_provider(model=args.model)
+        provider: LlmProvider = _build_demo_mock_provider(
+            model=args.model,
+            reasoning_effort=args.reasoning_effort or "auto",
+            thinking_budget=args.thinking_budget if args.thinking_budget is not None else 0,
+        )
     else:
         try:
             cli_headers = _normalize_extra_headers("\n".join(args.header)) if args.header else None
@@ -2101,6 +2179,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 api_key=args.api_key,
                 base_url=args.base_url,
                 api_format=args.api_format,
+                reasoning_effort=args.reasoning_effort,
+                thinking_budget=args.thinking_budget,
                 extra_headers=cli_headers,
                 project_dir=project_dir,
             )
@@ -2113,6 +2193,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 reason=str(exc),
                 base_url=args.base_url or "",
                 api_format=args.api_format or "openai",
+                reasoning_effort=args.reasoning_effort or "auto",
+                thinking_budget=args.thinking_budget if args.thinking_budget is not None else 0,
             )
 
     interlock = HarnessInterlock(mode=args.mode)

@@ -2035,5 +2035,70 @@ class TestPhase6PluginsAndDiscoveryRpc(unittest.TestCase):
             self.assertFalse(hil_blk["ok"])
 
 
+class TestReasoningEffortRpc(unittest.TestCase):
+    def test_configure_live_reasoning_effort_and_toml_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "agent.toml"
+            prov = MockLlmProvider([LlmResponse(text="ok")], model="mock-v1")
+            runtime = AgentRuntime(
+                project_dir=str(root),
+                provider=prov,
+                interlock=HarnessInterlock(mode="interactive"),
+            )
+            bridge = RpcBridge(runtime)
+
+            st0 = bridge.handle_request({"id": 801, "method": "get_state"})
+            self.assertTrue(st0["ok"])
+            self.assertEqual(st0["result"]["reasoning_effort"], "auto")
+            self.assertEqual(st0["result"]["thinking_budget"], 0)
+
+            # Live update without recreating provider
+            cfg1 = bridge.handle_request(
+                {
+                    "id": 802,
+                    "method": "configure",
+                    "params": {
+                        "reasoning_effort": "high",
+                        "thinking_budget": 6144,
+                        "save_user_config": True,
+                        "config_path": str(cfg_path),
+                    },
+                }
+            )
+            self.assertTrue(cfg1["ok"], msg=cfg1)
+            self.assertIs(runtime.provider, prov)
+            self.assertEqual(cfg1["result"]["reasoning_effort"], "high")
+            self.assertEqual(cfg1["result"]["thinking_budget"], 6144)
+            toml_text = cfg_path.read_text(encoding="utf-8")
+            self.assertIn('reasoning_effort = "high"', toml_text)
+            self.assertIn("thinking_budget = 6144", toml_text)
+
+            # Invalid budget rejected cleanly
+            bad_cfg = bridge.handle_request(
+                {"id": 803, "method": "configure", "params": {"thinking_budget": "not_an_int"}}
+            )
+            self.assertFalse(bad_cfg["ok"])
+
+            # Reset back to auto persists auto cleanly
+            cfg2 = bridge.handle_request(
+                {
+                    "id": 804,
+                    "method": "configure",
+                    "params": {
+                        "reasoning_effort": "auto",
+                        "thinking_budget": 0,
+                        "save_user_config": True,
+                        "config_path": str(cfg_path),
+                    },
+                }
+            )
+            self.assertTrue(cfg2["ok"], msg=cfg2)
+            self.assertEqual(cfg2["result"]["reasoning_effort"], "auto")
+            self.assertEqual(cfg2["result"]["thinking_budget"], 0)
+            self.assertIn('reasoning_effort = "auto"', cfg_path.read_text(encoding="utf-8"))
+            self.assertNotIn("thinking_budget", cfg_path.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1317,6 +1317,150 @@ class TestToolRegistryAndSecurity(unittest.TestCase):
             res_fl_ok = fl_spec.handler({"firmware_path": str(fw)}, ctx_confirmed)
             self.assertTrue(res_fl_ok["allowed"])
 
+    def test_cross_provider_reasoning_effort_mapping_and_precedence(self) -> None:
+        state = _MockHttpState()
+
+        def handle(req: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
+            path = req["path"]
+            if "/responses" in path:
+                body = {"model": "o3", "status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}]}
+            elif "/v1/messages" in path:
+                body = {"model": "claude-sonnet-4-20250514", "stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]}
+            elif "generateContent" in path:
+                body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "ok"}]}}]}
+            else:
+                body = {"model": "gpt-4o", "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]}
+            return 200, {"Content-Type": "application/json"}, json.dumps(body).encode("utf-8")
+
+        state.handler_fn = handle
+        server, base = _start_local_http_server(state)
+        try:
+            # 1. OpenAICompatProvider: auto omits field; high sets reasoning_effort; off sets none or qwen enable_thinking=False
+            OpenAICompatProvider(provider_name="openai", api_key="k", base_url=base, reasoning_effort="auto").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertNotIn("reasoning_effort", state.requests[-1]["body"])
+            self.assertNotIn("enable_thinking", state.requests[-1]["body"])
+
+            OpenAICompatProvider(provider_name="openai", model="o3-mini", api_key="k", base_url=base, reasoning_effort="high").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(state.requests[-1]["body"]["reasoning_effort"], "high")
+
+            OpenAICompatProvider(provider_name="openai", api_key="k", base_url=base, reasoning_effort="off").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(state.requests[-1]["body"]["reasoning_effort"], "none")
+
+            OpenAICompatProvider(provider_name="qwen", model="qwen3-32b", api_key="k", base_url=base, reasoning_effort="off").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertIs(state.requests[-1]["body"]["enable_thinking"], False)
+
+            # 2. OpenAIResponsesProvider
+            OpenAIResponsesProvider(provider_name="openai", model="o3", api_key="k", base_url=f"{base}/v1", reasoning_effort="auto").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertNotIn("reasoning", state.requests[-1]["body"])
+
+            OpenAIResponsesProvider(provider_name="openai", model="o3", api_key="k", base_url=f"{base}/v1", reasoning_effort="medium").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(state.requests[-1]["body"]["reasoning"], {"effort": "medium", "summary": "auto"})
+
+            OpenAIResponsesProvider(provider_name="openai", model="o3", api_key="k", base_url=f"{base}/v1", reasoning_effort="off").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(state.requests[-1]["body"]["reasoning"], {"effort": "none"})
+
+            # 3. AnthropicProvider: effort preset vs explicit thinking_budget vs off
+            AnthropicProvider(api_key="k", base_url=base, reasoning_effort="medium").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(state.requests[-1]["body"]["thinking"], {"type": "enabled", "budget_tokens": 8192})
+
+            AnthropicProvider(api_key="k", base_url=base, reasoning_effort="high", thinking_budget=3072).complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(state.requests[-1]["body"]["thinking"], {"type": "enabled", "budget_tokens": 3072})
+
+            AnthropicProvider(api_key="k", base_url=base, reasoning_effort="off", thinking_budget=3072).complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertNotIn("thinking", state.requests[-1]["body"])
+
+            # 4. GeminiProvider: 2.5 thinkingBudget vs 3 thinkingLevel vs off vs explicit budget
+            GeminiProvider(model="gemini-2.5-flash", api_key="k", base_url=base, reasoning_effort="auto").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(state.requests[-1]["body"]["generationConfig"]["thinkingConfig"], {"includeThoughts": True})
+
+            GeminiProvider(model="gemini-2.5-flash", api_key="k", base_url=base, reasoning_effort="high").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(
+                state.requests[-1]["body"]["generationConfig"]["thinkingConfig"],
+                {"includeThoughts": True, "thinkingBudget": 12288},
+            )
+
+            GeminiProvider(model="gemini-2.5-flash", api_key="k", base_url=base, reasoning_effort="off").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(
+                state.requests[-1]["body"]["generationConfig"]["thinkingConfig"],
+                {"thinkingBudget": 0, "includeThoughts": False},
+            )
+
+            GeminiProvider(model="gemini-3-pro", api_key="k", base_url=base, reasoning_effort="low").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(
+                state.requests[-1]["body"]["generationConfig"]["thinkingConfig"],
+                {"includeThoughts": True, "thinkingLevel": "low"},
+            )
+
+            GeminiProvider(model="gemini-3-pro", api_key="k", base_url=base, reasoning_effort="off").complete(
+                [{"role": "user", "content": "hi"}]
+            )
+            self.assertEqual(
+                state.requests[-1]["body"]["generationConfig"]["thinkingConfig"],
+                {"thinkingLevel": "minimal", "includeThoughts": False},
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        # 5. create_provider precedence for reasoning_effort
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj = root / "proj"
+            proj.mkdir()
+            fake_home = root / "home"
+            (fake_home / ".config" / "mcu-harness").mkdir(parents=True)
+            (fake_home / ".config" / "mcu-harness" / "agent.toml").write_text(
+                '[agent]\nprovider = "openai"\napi_key = "k_user"\nreasoning_effort = "low"\n',
+                encoding="utf-8",
+            )
+            (proj / "mcu-harness.toml").write_text(
+                '[agent]\nprovider = "openai"\napi_key = "k_proj"\nreasoning_effort = "high"\n',
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"MCU_AGENT_REASONING_EFFORT": "medium"}, clear=False), mock.patch.object(
+                Path, "home", return_value=fake_home
+            ):
+                p_proj = create_provider(project_dir=str(proj))
+                self.assertEqual(p_proj.reasoning_effort, "high")
+
+                p_explicit = create_provider(project_dir=str(proj), reasoning_effort="off")
+                self.assertEqual(p_explicit.reasoning_effort, "off")
+
+                p_user = create_provider("openai", api_key="k")
+                self.assertEqual(p_user.reasoning_effort, "low")
+
+                (fake_home / ".config" / "mcu-harness" / "agent.toml").unlink()
+                p_env = create_provider("openai", api_key="k")
+                self.assertEqual(p_env.reasoning_effort, "medium")
+
 
 if __name__ == "__main__":
     unittest.main()

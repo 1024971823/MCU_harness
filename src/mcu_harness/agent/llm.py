@@ -89,6 +89,8 @@ class LlmProvider(ABC):
     provider_name: str
     model: str
     configured: bool = True
+    reasoning_effort: str = "auto"
+    thinking_budget: int = 0
 
     def _get_active_responses(self) -> set[Any]:
         with _PROVIDER_ABORT_LOCK:
@@ -332,6 +334,32 @@ def _http_get_json(
 
 
 VALID_API_FORMATS: tuple[str, ...] = ("openai", "openai_responses", "anthropic", "gemini")
+VALID_REASONING_EFFORTS: tuple[str, ...] = ("auto", "off", "low", "medium", "high")
+
+_ANTHROPIC_EFFORT_BUDGETS: dict[str, int] = {"low": 2048, "medium": 8192, "high": 16384}
+_GEMINI_EFFORT_BUDGETS: dict[str, int] = {"off": 0, "low": 1024, "medium": 4096, "high": 12288}
+_GEMINI3_EFFORT_LEVELS: dict[str, str] = {
+    "off": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+}
+
+
+def _normalize_reasoning_effort(value: Any) -> str:
+    """将思考强度参数规范化为 `auto | off | low | medium | high`。"""
+    s = str(value or "").strip().lower()
+    if not s or s in ("auto", "default"):
+        return "auto"
+    if s in ("off", "none", "disabled", "false", "0"):
+        return "off"
+    if s in ("low", "minimal", "min"):
+        return "low"
+    if s in ("medium", "med", "mid"):
+        return "medium"
+    if s in ("high", "xhigh", "max"):
+        return "high"
+    return "auto"
 
 
 def _normalize_api_format(raw: str | None) -> str:
@@ -562,6 +590,8 @@ class OpenAICompatProvider(LlmProvider):
         api_key: str | None = None,
         base_url: str | None = None,
         timeout_s: float = 120.0,
+        reasoning_effort: str = "auto",
+        thinking_budget: int = 0,
         extra_headers: dict[str, str] | str | None = None,
     ) -> None:
         preset = OPENAI_COMPAT_PRESETS.get(provider_name.lower(), OPENAI_COMPAT_PRESETS["openai"])
@@ -574,6 +604,8 @@ class OpenAICompatProvider(LlmProvider):
             raw_base = raw_base[: -len("/chat/completions")].rstrip("/")
         self.base_url = raw_base
         self.timeout_s = float(timeout_s)
+        self.reasoning_effort = _normalize_reasoning_effort(reasoning_effort)
+        self.thinking_budget = max(0, int(thinking_budget))
         self.extra_headers = _normalize_extra_headers(extra_headers)
 
     def _build_messages(self, messages: list[dict[str, Any]], system: str) -> list[dict[str, Any]]:
@@ -829,6 +861,14 @@ class OpenAICompatProvider(LlmProvider):
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        effort = _normalize_reasoning_effort(getattr(self, "reasoning_effort", "auto"))
+        if effort in ("low", "medium", "high"):
+            payload["reasoning_effort"] = effort
+        elif effort == "off":
+            if self.provider_name == "qwen" or "qwen" in self.model.lower():
+                payload["enable_thinking"] = False
+            else:
+                payload["reasoning_effort"] = "none"
         if tools:
             payload["tools"] = [
                 {
@@ -874,6 +914,8 @@ class OpenAIResponsesProvider(LlmProvider):
         api_key: str | None = None,
         base_url: str | None = None,
         timeout_s: float = 120.0,
+        reasoning_effort: str = "auto",
+        thinking_budget: int = 0,
         extra_headers: dict[str, str] | str | None = None,
     ) -> None:
         preset = OPENAI_COMPAT_PRESETS.get(provider_name.lower(), OPENAI_COMPAT_PRESETS["openai"])
@@ -890,6 +932,8 @@ class OpenAIResponsesProvider(LlmProvider):
             raw_base = f"{raw_base}/v1"
         self.base_url = raw_base
         self.timeout_s = float(timeout_s)
+        self.reasoning_effort = _normalize_reasoning_effort(reasoning_effort)
+        self.thinking_budget = max(0, int(thinking_budget))
         self.extra_headers = _normalize_extra_headers(extra_headers)
 
     def _build_input(self, messages: list[dict[str, Any]], system: str) -> tuple[str, list[dict[str, Any]]]:
@@ -1279,6 +1323,11 @@ class OpenAIResponsesProvider(LlmProvider):
             "max_output_tokens": max(16, int(max_tokens)),
             "store": False,
         }
+        effort = _normalize_reasoning_effort(getattr(self, "reasoning_effort", "auto"))
+        if effort in ("low", "medium", "high"):
+            payload["reasoning"] = {"effort": effort, "summary": "auto"}
+        elif effort == "off":
+            payload["reasoning"] = {"effort": "none"}
         if instructions:
             payload["instructions"] = instructions
         if tools:
@@ -1336,6 +1385,7 @@ class AnthropicProvider(LlmProvider):
         api_key: str | None = None,
         base_url: str | None = None,
         timeout_s: float = 120.0,
+        reasoning_effort: str = "auto",
         thinking_budget: int = 0,
         extra_headers: dict[str, str] | str | None = None,
     ) -> None:
@@ -1350,6 +1400,7 @@ class AnthropicProvider(LlmProvider):
                 break
         self.base_url = raw_base
         self.timeout_s = float(timeout_s)
+        self.reasoning_effort = _normalize_reasoning_effort(reasoning_effort)
         self.thinking_budget = max(0, int(thinking_budget))
         self.extra_headers = _normalize_extra_headers(extra_headers)
 
@@ -1715,10 +1766,19 @@ class AnthropicProvider(LlmProvider):
             "temperature": temperature,
             "messages": anth_messages,
         }
-        if self.thinking_budget > 0:
-            payload["thinking"] = {"type": "enabled", "budget_tokens": self.thinking_budget}
+        effort = _normalize_reasoning_effort(getattr(self, "reasoning_effort", "auto"))
+        if effort == "off":
+            effective_budget = 0
+        else:
+            effective_budget = (
+                self.thinking_budget
+                if self.thinking_budget > 0
+                else _ANTHROPIC_EFFORT_BUDGETS.get(effort, 0)
+            )
+        if effective_budget > 0:
+            payload["thinking"] = {"type": "enabled", "budget_tokens": effective_budget}
             payload["temperature"] = 1
-            payload["max_tokens"] = max(max_tokens, self.thinking_budget + 1024)
+            payload["max_tokens"] = max(max_tokens, effective_budget + 1024)
         if merged_system:
             payload["system"] = merged_system
         if tools:
@@ -1779,6 +1839,8 @@ class GeminiProvider(LlmProvider):
         api_key: str | None = None,
         base_url: str | None = None,
         timeout_s: float = 120.0,
+        reasoning_effort: str = "auto",
+        thinking_budget: int = 0,
         extra_headers: dict[str, str] | str | None = None,
     ) -> None:
         self.provider_name = provider_name.lower()
@@ -1792,6 +1854,8 @@ class GeminiProvider(LlmProvider):
                 break
         self.base_url = raw_base
         self.timeout_s = float(timeout_s)
+        self.reasoning_effort = _normalize_reasoning_effort(reasoning_effort)
+        self.thinking_budget = max(0, int(thinking_budget))
         self.extra_headers = _normalize_extra_headers(extra_headers)
 
     def _build_contents(self, messages: list[dict[str, Any]], system: str) -> tuple[str, list[dict[str, Any]]]:
@@ -2044,8 +2108,32 @@ class GeminiProvider(LlmProvider):
             "temperature": temperature,
             "maxOutputTokens": max_tokens,
         }
-        if self.model.startswith("gemini-2.5") or self.model.startswith("gemini-3"):
-            gen_cfg["thinkingConfig"] = {"includeThoughts": True}
+        model_l = self.model.lower()
+        is_gemini3 = model_l.startswith("gemini-3")
+        is_gemini25 = model_l.startswith("gemini-2.5")
+        effort = _normalize_reasoning_effort(getattr(self, "reasoning_effort", "auto"))
+        budget = max(0, int(getattr(self, "thinking_budget", 0)))
+        if effort == "auto" and budget == 0:
+            if is_gemini25 or is_gemini3:
+                gen_cfg["thinkingConfig"] = {"includeThoughts": True}
+        elif effort == "off":
+            if is_gemini3:
+                gen_cfg["thinkingConfig"] = {"thinkingLevel": "minimal", "includeThoughts": False}
+            else:
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0, "includeThoughts": False}
+        else:
+            if budget > 0:
+                gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingBudget": budget}
+            elif is_gemini3:
+                gen_cfg["thinkingConfig"] = {
+                    "includeThoughts": True,
+                    "thinkingLevel": _GEMINI3_EFFORT_LEVELS[effort],
+                }
+            else:
+                gen_cfg["thinkingConfig"] = {
+                    "includeThoughts": True,
+                    "thinkingBudget": _GEMINI_EFFORT_BUDGETS[effort],
+                }
 
         merged_system, contents = self._build_contents(messages, system)
         payload: dict[str, Any] = {
@@ -2114,6 +2202,8 @@ class MockLlmProvider(LlmProvider):
         *,
         model: str = "mock-model",
         provider_name: str = "mock",
+        reasoning_effort: str = "auto",
+        thinking_budget: int = 0,
         stream_chunk_chars: int = 0,
         stream_chunk_delay_s: float = 0.0,
     ) -> None:
@@ -2122,6 +2212,8 @@ class MockLlmProvider(LlmProvider):
         self.base_url = ""
         self.extra_headers: dict[str, str] = {}
         self.model = model
+        self.reasoning_effort = _normalize_reasoning_effort(reasoning_effort)
+        self.thinking_budget = max(0, int(thinking_budget))
         self._callback = responses if callable(responses) else None
         self._queue: deque[LlmResponse] = deque(responses) if isinstance(responses, list) else deque()
         self._has_explicit_queue = isinstance(responses, list)
@@ -2198,6 +2290,8 @@ class UnconfiguredLlmProvider(LlmProvider):
         reason: str = "",
         base_url: str = "",
         api_format: str = "openai",
+        reasoning_effort: str = "auto",
+        thinking_budget: int = 0,
     ) -> None:
         self.configured = False
         self.provider_name = (provider_name or "unconfigured").strip().lower() or "unconfigured"
@@ -2205,6 +2299,8 @@ class UnconfiguredLlmProvider(LlmProvider):
         self.reason = (reason or "").strip() or "No AI model API configured yet."
         self.base_url = (base_url or "").strip().rstrip("/")
         self.api_format = (api_format or "openai").strip().lower() or "openai"
+        self.reasoning_effort = _normalize_reasoning_effort(reasoning_effort)
+        self.thinking_budget = max(0, int(thinking_budget))
         self.extra_headers: dict[str, str] = {}
 
     def complete(
@@ -2274,6 +2370,7 @@ def create_provider(
     extra_headers: dict[str, str] | str | None = None,
     timeout_s: float = 120.0,
     project_dir: str | None = None,
+    reasoning_effort: str | None = None,
     thinking_budget: int | None = None,
 ) -> LlmProvider:
     """按优先级解析配置并创建对应的 `LlmProvider` 实例。
@@ -2336,6 +2433,15 @@ def create_provider(
     if eff_provider == "custom" and eff_api_format == "openai" and (eff_base_url or "").strip().rstrip("/").endswith("/responses"):
         eff_api_format = "openai_responses"
 
+    eff_reasoning_effort = _normalize_reasoning_effort(
+        _pick_first_str(
+            reasoning_effort,
+            proj_sec.get("reasoning_effort"),
+            user_sec.get("reasoning_effort"),
+            os.environ.get("MCU_AGENT_REASONING_EFFORT"),
+            "auto",
+        )
+    )
     eff_thinking_budget = _pick_first_int(
         thinking_budget,
         proj_sec.get("thinking_budget"),
@@ -2355,7 +2461,11 @@ def create_provider(
             eff_extra_headers = _merge_headers(eff_extra_headers, _normalize_extra_headers(layer))
 
     if eff_provider == "mock":
-        return MockLlmProvider(model=eff_model or "mock-model")
+        return MockLlmProvider(
+            model=eff_model or "mock-model",
+            reasoning_effort=eff_reasoning_effort,
+            thinking_budget=eff_thinking_budget,
+        )
 
     if eff_provider == "custom":
         validated_url = _validate_http_base_url(eff_base_url, provider_name="custom")
@@ -2370,6 +2480,7 @@ def create_provider(
                 api_key=eff_api_key,
                 base_url=validated_url,
                 timeout_s=timeout_s,
+                reasoning_effort=eff_reasoning_effort,
                 thinking_budget=eff_thinking_budget,
                 extra_headers=eff_extra_headers,
             )
@@ -2380,6 +2491,8 @@ def create_provider(
                 api_key=eff_api_key,
                 base_url=validated_url,
                 timeout_s=timeout_s,
+                reasoning_effort=eff_reasoning_effort,
+                thinking_budget=eff_thinking_budget,
                 extra_headers=eff_extra_headers,
             )
         if eff_api_format == "openai_responses":
@@ -2389,6 +2502,8 @@ def create_provider(
                 api_key=eff_api_key,
                 base_url=validated_url,
                 timeout_s=timeout_s,
+                reasoning_effort=eff_reasoning_effort,
+                thinking_budget=eff_thinking_budget,
                 extra_headers=eff_extra_headers,
             )
         return OpenAICompatProvider(
@@ -2397,6 +2512,8 @@ def create_provider(
             api_key=eff_api_key,
             base_url=validated_url,
             timeout_s=timeout_s,
+            reasoning_effort=eff_reasoning_effort,
+            thinking_budget=eff_thinking_budget,
             extra_headers=eff_extra_headers,
         )
 
@@ -2412,6 +2529,7 @@ def create_provider(
             api_key=eff_api_key,
             base_url=eff_base_url,
             timeout_s=timeout_s,
+            reasoning_effort=eff_reasoning_effort,
             thinking_budget=eff_thinking_budget,
             extra_headers=eff_extra_headers,
         )
@@ -2428,6 +2546,8 @@ def create_provider(
             api_key=eff_api_key,
             base_url=eff_base_url,
             timeout_s=timeout_s,
+            reasoning_effort=eff_reasoning_effort,
+            thinking_budget=eff_thinking_budget,
             extra_headers=eff_extra_headers,
         )
 
@@ -2448,6 +2568,8 @@ def create_provider(
                 api_key=eff_api_key,
                 base_url=eff_base_url,
                 timeout_s=timeout_s,
+                reasoning_effort=eff_reasoning_effort,
+                thinking_budget=eff_thinking_budget,
                 extra_headers=eff_extra_headers,
             )
         return OpenAICompatProvider(
@@ -2456,6 +2578,8 @@ def create_provider(
             api_key=eff_api_key,
             base_url=eff_base_url,
             timeout_s=timeout_s,
+            reasoning_effort=eff_reasoning_effort,
+            thinking_budget=eff_thinking_budget,
             extra_headers=eff_extra_headers,
         )
 

@@ -456,7 +456,12 @@ def _format_project_markdown(parsed: dict[str, Any], *, is_zh: bool) -> str:
     )
 
 
-def _build_demo_mock_provider(*, model: str | None = None) -> MockLlmProvider:
+def _build_demo_mock_provider(
+    *,
+    model: str | None = None,
+    reasoning_effort: str = "auto",
+    thinking_budget: int = 0,
+) -> MockLlmProvider:
     """构造 `--mock-llm` 离线演示专用智能 MockLlmProvider。"""
 
     def _respond(
@@ -661,6 +666,8 @@ def _build_demo_mock_provider(*, model: str | None = None) -> MockLlmProvider:
         _respond,
         model=model or "mock-demo-v1",
         provider_name="mock",
+        reasoning_effort=reasoning_effort,
+        thinking_budget=thinking_budget,
         stream_chunk_chars=4,
         stream_chunk_delay_s=0.015,
     )

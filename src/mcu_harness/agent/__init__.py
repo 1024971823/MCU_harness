@@ -27,6 +27,7 @@ from .llm import (
     OpenAICompatProvider,
     OpenAIResponsesProvider,
     ToolCall,
+    VALID_REASONING_EFFORTS,
     create_provider,
 )
 from .registry import (
@@ -69,6 +70,7 @@ __all__ = [
     "ToolRegistry",
     "ToolSpec",
     "TurnResult",
+    "VALID_REASONING_EFFORTS",
     "build_default_registry",
     "build_hardware_status_card",
     "build_system_prompt",
