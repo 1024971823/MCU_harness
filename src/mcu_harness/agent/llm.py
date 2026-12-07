@@ -199,6 +199,39 @@ def _stringify_tool_content(content: Any) -> str:
     return json.dumps(content, ensure_ascii=False)
 
 
+def _normalize_user_attachments(msg: dict[str, Any]) -> list[dict[str, str]]:
+    """提取用户消息中的图片附件列表，规范化 `mime_type` 与纯 `data_base64`（最多 4 张）。"""
+    raw = msg.get("attachments")
+    if not isinstance(raw, list) or not raw:
+        return []
+    out: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        b64 = str(item.get("data_base64") or item.get("base64") or "").strip()
+        if not b64:
+            continue
+        mime = str(item.get("mime_type") or "image/png").strip() or "image/png"
+        if b64.startswith("data:") and ";base64," in b64:
+            header, payload = b64.split(";base64,", 1)
+            maybe_mime = header[5:].strip()
+            if maybe_mime:
+                mime = maybe_mime
+            b64 = payload.strip()
+        if not b64:
+            continue
+        out.append(
+            {
+                "name": str(item.get("name") or f"image_{len(out) + 1}.png"),
+                "mime_type": mime,
+                "data_base64": b64,
+            }
+        )
+        if len(out) >= 4:
+            break
+    return out
+
+
 def _safe_int_dict(raw: Any) -> dict[str, int]:
     if not isinstance(raw, dict):
         return {}
@@ -552,7 +585,20 @@ class OpenAICompatProvider(LlmProvider):
             if role == "system":
                 out.append({"role": "system", "content": str(msg.get("content") or "")})
             elif role == "user":
-                out.append({"role": "user", "content": str(msg.get("content") or "")})
+                txt = str(msg.get("content") or "")
+                atts = _normalize_user_attachments(msg)
+                if atts:
+                    partsPayload: list[dict[str, Any]] = [{"type": "text", "text": txt}]
+                    for att in atts:
+                        partsPayload.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:{att['mime_type']};base64,{att['data_base64']}"},
+                            }
+                        )
+                    out.append({"role": "user", "content": partsPayload})
+                else:
+                    out.append({"role": "user", "content": txt})
             elif role == "assistant":
                 item: dict[str, Any] = {"role": "assistant"}
                 content = msg.get("content")
@@ -856,11 +902,21 @@ class OpenAIResponsesProvider(LlmProvider):
                 if txt:
                     sys_parts.append(txt)
             elif role == "user":
+                txt = str(msg.get("content") or "")
+                atts = _normalize_user_attachments(msg)
+                content_items: list[dict[str, Any]] = [{"type": "input_text", "text": txt}]
+                for att in atts:
+                    content_items.append(
+                        {
+                            "type": "input_image",
+                            "image_url": f"data:{att['mime_type']};base64,{att['data_base64']}",
+                        }
+                    )
                 items.append(
                     {
                         "type": "message",
                         "role": "user",
-                        "content": [{"type": "input_text", "text": str(msg.get("content") or "")}],
+                        "content": content_items,
                     }
                 )
             elif role == "assistant":
@@ -1319,7 +1375,22 @@ class AnthropicProvider(LlmProvider):
                     sys_parts.append(txt)
             elif role == "user":
                 txt = str(msg.get("content") or "")
-                if out and out[-1]["role"] == "user":
+                atts = _normalize_user_attachments(msg)
+                if atts:
+                    user_blocks: list[dict[str, Any]] = [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": att["mime_type"],
+                                "data": att["data_base64"],
+                            },
+                        }
+                        for att in atts
+                    ]
+                    user_blocks.append({"type": "text", "text": txt})
+                    _append_user_blocks(user_blocks)
+                elif out and out[-1]["role"] == "user":
                     _append_user_blocks([{"type": "text", "text": txt}])
                 else:
                     out.append({"role": "user", "content": txt})
@@ -1740,7 +1811,22 @@ class GeminiProvider(LlmProvider):
                 if txt:
                     sys_parts.append(txt)
             elif role == "user":
-                _append_user_parts([{"text": str(msg.get("content") or "")}])
+                txt = str(msg.get("content") or "")
+                atts = _normalize_user_attachments(msg)
+                if atts:
+                    gem_parts: list[dict[str, Any]] = [{"text": txt}]
+                    for att in atts:
+                        gem_parts.append(
+                            {
+                                "inlineData": {
+                                    "mimeType": att["mime_type"],
+                                    "data": att["data_base64"],
+                                }
+                            }
+                        )
+                    _append_user_parts(gem_parts)
+                else:
+                    _append_user_parts([{"text": txt}])
             elif role == "assistant":
                 parts: list[dict[str, Any]] = []
                 txt = msg.get("content")
