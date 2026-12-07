@@ -216,10 +216,14 @@ Item {
                     }
                 }
 
-                Divider { Layout.fillWidth: true }
+                Divider {
+                    visible: PluginRegistry.comingSoon.length > 0
+                    Layout.fillWidth: true
+                }
 
                 // Upcoming Modules
                 ColumnLayout {
+                    visible: PluginRegistry.comingSoon.length > 0
                     Layout.fillWidth: true
                     spacing: Theme.s3
 

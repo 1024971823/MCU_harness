@@ -15,6 +15,8 @@ Rectangle {
     signal maximizeRequested()
     signal closeRequested()
     signal toastRequested(string msg, string level)
+    signal askAgentRequested(string prompt)
+    signal openPluginRequested(string pluginId)
 
     function clampWidth(w) {
         return Math.max(360, Math.min(720, Math.round(w)))
@@ -49,33 +51,48 @@ Rectangle {
     readonly property var pluginMeta: PluginRegistry.byId(activePlugin) || PluginRegistry.plugins[0]
 
     Component { id: probeComp; ProbePlugin {} }
+    Component { id: buildComp; BuildPlugin {} }
+    Component { id: periphComp; PeripheralsPlugin {} }
     Component { id: watchComp; WatchPlugin {} }
     Component { id: rtosComp; RtosPlugin {} }
     Component { id: consoleComp; ConsolePlugin {} }
     Component { id: auditComp; AuditPlugin {} }
     Component { id: engineComp; EngineLogPlugin {} }
+    Component { id: traceComp; TracePlugin {} }
+    Component { id: logicComp; LogicPlugin {} }
+    Component { id: hilComp; HilPlugin {} }
 
     function componentForPlugin(id) {
         switch (id) {
-        case "probe":   return probeComp
-        case "watch":   return watchComp
-        case "rtos":    return rtosComp
-        case "console": return consoleComp
-        case "audit":   return auditComp
-        case "engine":  return engineComp
-        default:        return probeComp
+        case "probe":       return probeComp
+        case "build":       return buildComp
+        case "peripherals": return periphComp
+        case "watch":       return watchComp
+        case "rtos":        return rtosComp
+        case "console":     return consoleComp
+        case "audit":       return auditComp
+        case "engine":      return engineComp
+        case "trace":       return traceComp
+        case "logic":       return logicComp
+        case "hil":         return hilComp
+        default:            return probeComp
         }
     }
 
     function shortTabName(p) {
         if (!p) return ""
         switch (p.id) {
-        case "probe":   return qsTr("Probe")
-        case "watch":   return qsTr("Watch")
+        case "probe":       return qsTr("Probe")
+        case "build":       return qsTr("Build")
+        case "peripherals": return qsTr("SVD")
+        case "watch":       return qsTr("Watch")
         case "rtos":    return "RTOS"
         case "console": return qsTr("Console")
         case "audit":   return qsTr("Audit")
         case "engine":  return qsTr("Logs")
+        case "trace":   return qsTr("Trace")
+        case "logic":   return qsTr("Logic")
+        case "hil":     return "HIL"
         default:        return p.name
         }
     }
@@ -247,6 +264,12 @@ Rectangle {
         ignoreUnknownSignals: true
         function onToastRequested(msg, level) {
             root.toastRequested(msg, level)
+        }
+        function onAskAgentRequested(prompt) {
+            root.askAgentRequested(prompt)
+        }
+        function onOpenPluginRequested(pluginId) {
+            root.openPluginRequested(pluginId)
         }
     }
 }

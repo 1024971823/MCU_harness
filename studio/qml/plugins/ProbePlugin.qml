@@ -10,6 +10,7 @@ Item {
     id: root
     property bool compact: width < 560
     signal toastRequested(string msg, string level)
+    signal openPluginRequested(string pluginId)
 
     readonly property var targetObj: Workbench.target || ({})
     readonly property var probeObj: Workbench.probe || ({})
@@ -19,12 +20,26 @@ Item {
     property string customFirmwarePath: ""
     property bool flashVerify: true
     property bool flashResetRun: true
+    property string selectedSerialNo: ""
     readonly property string effectiveFirmwarePath: customFirmwarePath.length > 0 ? customFirmwarePath : (targetObj.elfPath || "")
     readonly property bool isBinFirmware: effectiveFirmwarePath.toLowerCase().endsWith(".bin")
     property string selectedBackend: {
         var b = probeObj.backend || Settings.probeBackend || "jlink"
         return (b === "jlink" || b === "openocd" || b === "mock") ? b : "jlink"
     }
+
+    function toList(v) {
+        if (!v) return []
+        if (Array.isArray(v)) return v
+        if (typeof v === "object" && v.length !== undefined) {
+            var arr = []
+            for (var i = 0; i < v.length; ++i) arr.push(v[i])
+            return arr
+        }
+        return []
+    }
+
+    readonly property var discoveredProbeList: toList(Workbench.discoveredProbes)
 
     Connections {
         target: Workbench
@@ -195,6 +210,67 @@ Item {
                     }
                 }
 
+                // HardFault Alert Banner (visible ONLY when Fault is active)
+                Rectangle {
+                    visible: !!(root.probeObj.connected && root.probeObj.faultActive)
+                    Layout.fillWidth: true
+                    implicitHeight: faultRow.implicitHeight + Theme.s3 * 2
+                    radius: Theme.radiusLg + 2
+                    color: Theme.dangerSubtle
+                    border.color: Theme.alpha(Theme.hueRose, 0.45)
+                    border.width: 1
+
+                    RowLayout {
+                        id: faultRow
+                        anchors.fill: parent
+                        anchors.margins: Theme.s3
+                        spacing: Theme.s3
+
+                        IconChip {
+                            icon: Icons.bug
+                            hue: Theme.hueRose
+                            size: 28
+                            iconSize: 15
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("MCU Fault Detected: %1")
+                                    .arg(root.probeObj.exceptionName ? String(root.probeObj.exceptionName) : "HardFault")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textSm
+                                font.weight: Theme.weightSemiBold
+                                color: Theme.hueRose
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("Decode CFSR/HFSR/BFAR registers and pinpoint C source line.")
+                                font.family: Theme.fontSans
+                                font.pixelSize: Theme.textXs
+                                color: Theme.textSecondary
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        GradientButton {
+                            buttonSize: "sm"
+                            iconName: Icons.bug
+                            loading: Workbench.crashLoading
+                            text: qsTr("Analyze Fault")
+                            onClicked: {
+                                Workbench.runCrashDiagnosis(false)
+                                root.openPluginRequested("peripherals")
+                            }
+                        }
+                    }
+                }
+
                 // Responsive 1-col (compact) or 2-col (wide) Grid
                 GridLayout {
                     Layout.fillWidth: true
@@ -302,8 +378,59 @@ Item {
                                     onTextEdited: root._deviceEdited = true
                                     onAccepted: {
                                         if (!root.probeObj.connected) {
-                                            Workbench.probeConnect(root.selectedBackend, deviceField.text.trim())
+                                            Workbench.probeConnect(root.selectedBackend, deviceField.text.trim(), root.selectedSerialNo)
                                             root.toastRequested(qsTr("Connecting via %1...").arg(root.selectedBackend), "info")
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Multi-Probe USB Discovery Strip
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.s1 + 2
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.s2
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: qsTr("USB Debug Probes (%1)").arg(root.discoveredProbeList.length)
+                                        font.family: Theme.fontSans
+                                        font.pixelSize: Theme.textXs
+                                        font.weight: Theme.weightMedium
+                                        color: Theme.textSecondary
+                                    }
+
+                                    AppButton {
+                                        buttonSize: "sm"
+                                        variant: "secondary"
+                                        iconName: Icons.radar
+                                        text: qsTr("Scan USB")
+                                        onClicked: Workbench.discoverProbes()
+                                    }
+                                }
+
+                                Flow {
+                                    visible: root.discoveredProbeList.length > 0
+                                    Layout.fillWidth: true
+                                    spacing: Theme.s1 + 2
+
+                                    Repeater {
+                                        model: root.discoveredProbeList
+                                        delegate: Chip {
+                                            id: usbChip
+                                            required property var modelData
+                                            readonly property string sn: String(modelData.serial_no || "")
+                                            readonly property string be: String(modelData.backend || "jlink")
+                                            text: String(modelData.product || be) + (sn.length > 0 ? (" #" + sn.slice(0, 12)) : "")
+                                            active: root.selectedSerialNo === sn && root.selectedBackend === be
+                                            hue: be === "jlink" ? Theme.hueAmber : Theme.hueSky
+                                            onClicked: {
+                                                root.selectedBackend = usbChip.be
+                                                root.selectedSerialNo = usbChip.sn
+                                            }
                                         }
                                     }
                                 }
@@ -357,7 +484,7 @@ Item {
                                         if (root.probeObj.connected) {
                                             Workbench.probeDisconnect()
                                         } else {
-                                            Workbench.probeConnect(root.selectedBackend, deviceField.text.trim())
+                                            Workbench.probeConnect(root.selectedBackend, deviceField.text.trim(), root.selectedSerialNo)
                                             root.toastRequested(qsTr("Connecting via %1...").arg(root.selectedBackend), "info")
                                         }
                                     }
@@ -621,11 +748,22 @@ Item {
 
                                     Item { Layout.fillWidth: true }
 
+                                    AppButton {
+                                        buttonSize: "sm"
+                                        variant: "secondary"
+                                        iconName: Icons.hammer
+                                        loading: Workbench.building
+                                        enabled: !Workbench.building && !Workbench.flashing
+                                            && !!((root.targetObj.projectDir || "").length > 0)
+                                        text: Workbench.building ? qsTr("Building…") : qsTr("Build & Flash")
+                                        onClicked: Workbench.runBuild(false, true)
+                                    }
+
                                     GradientButton {
                                         buttonSize: "sm"
                                         iconName: Icons.download
                                         loading: Workbench.flashing
-                                        enabled: !Workbench.flashing && root.effectiveFirmwarePath.length > 0
+                                        enabled: !Workbench.flashing && !Workbench.building && root.effectiveFirmwarePath.length > 0
                                         text: Workbench.flashing ? qsTr("Flashing…") : qsTr("Flash Firmware")
                                         onClicked: confirmFlashDlg.open()
                                     }
@@ -699,6 +837,30 @@ Item {
                                     hue: root.targetObj.iocExists ? Theme.hueAmber : Theme.hueSlate
                                     icon: Icons.waypoints
                                     text: root.targetObj.iocExists ? qsTr("CubeMX Pinout Loaded") : qsTr("No IOC Pinout")
+                                }
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: Theme.s2
+
+                                AppButton {
+                                    buttonSize: "sm"
+                                    variant: "secondary"
+                                    iconName: Icons.bug
+                                    text: qsTr("Fault Check")
+                                    onClicked: {
+                                        Workbench.runCrashDiagnosis(false)
+                                        root.openPluginRequested("peripherals")
+                                    }
+                                }
+
+                                AppButton {
+                                    buttonSize: "sm"
+                                    variant: "ghost"
+                                    iconName: Icons.microchip
+                                    text: qsTr("SVD & Doctor")
+                                    onClicked: root.openPluginRequested("peripherals")
                                 }
                             }
                         }

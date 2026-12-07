@@ -73,14 +73,22 @@ AppDialog {
             })
         }
 
+        out.push({ category: qsTr("Hardware"),  icon: Icons.radar,      hue: Theme.hueAmber,   label: qsTr("Scan USB Debug Probes"),      shortcut: "",       action: "discoverProbes",  payload: null })
         out.push({ category: qsTr("Hardware"),  icon: Icons.plug,       hue: Theme.hueAmber,   label: qsTr("Connect Debug Probe"),        shortcut: "",       action: "probeConnect",    payload: null })
         out.push({ category: qsTr("Hardware"),  icon: Icons.unplug,     hue: Theme.hueSlate,   label: qsTr("Disconnect Debug Probe"),     shortcut: "",       action: "probeDisconnect", payload: null })
         out.push({ category: qsTr("Hardware"),  icon: Icons.pause,      hue: Theme.hueAmber,   label: qsTr("Halt Target Core"),           shortcut: "",       action: "probeHalt",       payload: null })
         out.push({ category: qsTr("Hardware"),  icon: Icons.play,       hue: Theme.hueEmerald, label: qsTr("Resume Target Core"),         shortcut: "",       action: "probeResume",     payload: null })
+        out.push({ category: qsTr("Hardware"),  icon: Icons.hammer,     hue: Theme.hueOrange,  label: qsTr("Build Firmware"),             shortcut: "",       action: "buildFirmware",   payload: null })
+        out.push({ category: qsTr("Hardware"),  icon: Icons.zap,        hue: Theme.hueOrange,  label: qsTr("Build & Flash Firmware"),     shortcut: "",       action: "buildAndFlash",   payload: null })
+        out.push({ category: qsTr("Hardware"),  icon: Icons.hardDrive,  hue: Theme.hueCyan,    label: qsTr("Analyze Flash/RAM Footprint"),shortcut: "",       action: "refreshFootprint",payload: null })
+        out.push({ category: qsTr("Hardware"),  icon: Icons.bug,        hue: Theme.hueRose,    label: qsTr("Diagnose HardFault / Crash"), shortcut: "",       action: "diagnoseCrash",   payload: null })
+        out.push({ category: qsTr("Hardware"),  icon: Icons.microchip,  hue: Theme.hueViolet,  label: qsTr("Open SVD & Peripheral Doctor"),shortcut: "",      action: "openPlugin",      payload: "peripherals" })
         out.push({ category: qsTr("Hardware"),  icon: Icons.download,   hue: Theme.accent,     label: qsTr("Flash Firmware to Target"),   shortcut: "",       action: "probeFlash",      payload: null })
         out.push({ category: qsTr("Hardware"),  icon: Icons.refresh,    hue: Theme.hueCyan,    label: qsTr("Refresh Hardware Telemetry"), shortcut: "F5",     action: "refresh",         payload: null })
 
         out.push({ category: qsTr("Workspace"), icon: Icons.squarePen,  hue: Theme.brandB,     label: qsTr("New Chat"),                   shortcut: "Ctrl+N", action: "newSession",        payload: null })
+        out.push({ category: qsTr("Workspace"), icon: Icons.fileDiff,   hue: Theme.accent,     label: qsTr("Review AI File Changes"),     shortcut: "",       action: "reviewChanges",     payload: null })
+        out.push({ category: qsTr("Workspace"), icon: Icons.minimize2,  hue: Theme.hueIndigo,  label: qsTr("Compact Conversation Context"), shortcut: "",     action: "compactContext",    payload: null })
         out.push({ category: qsTr("Workspace"), icon: Icons.folderOpen, hue: Theme.hueAmber,   label: qsTr("Open Project Directory..."),  shortcut: "Ctrl+O", action: "openProject",       payload: null })
         out.push({ category: qsTr("View"),      icon: Icons.panelLeft,  hue: Theme.hueSky,     label: qsTr("Toggle Threads Sidebar"),     shortcut: "Ctrl+B", action: "toggleThreads",     payload: null })
         out.push({ category: qsTr("View"),      icon: Icons.panelRight, hue: Theme.hueCyan,    label: qsTr("Toggle Plugin Panel"),        shortcut: "Ctrl+J", action: "togglePluginPanel", payload: null })

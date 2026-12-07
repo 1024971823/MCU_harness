@@ -17,6 +17,7 @@ QtObject {
         if (mainWindow.crashReportDialog) mainWindow.crashReportDialog.close()
         if (mainWindow.aboutDialog) mainWindow.aboutDialog.close()
         if (mainWindow.aiConnectDialog) mainWindow.aiConnectDialog.close()
+        if (mainWindow.chatPage && mainWindow.chatPage.changesDrawer) mainWindow.chatPage.changesDrawer.close()
     }
 
     function gotoState(state) {
@@ -62,6 +63,15 @@ QtObject {
             mainWindow.threadsVisible = true
             mainWindow.pluginPanelVisible = false
             break
+        case "chat-changes-drawer":
+            mainWindow.activePage = 0
+            if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "chat"
+            mainWindow.threadsVisible = true
+            mainWindow.pluginPanelVisible = false
+            if (mainWindow.chatPage && mainWindow.chatPage.changesDrawer) {
+                mainWindow.chatPage.changesDrawer.open()
+            }
+            break
         case "telemetry-stacks":
             mainWindow.activePage = 0
             if (mainWindow.chatPage) mainWindow.chatPage.viewMode = "stacks"
@@ -86,6 +96,18 @@ QtObject {
             mainWindow.activePlugin = "probe"
             mainWindow.pluginPanelVisible = true
             break
+        case "plugin-build":
+            mainWindow.activePage = 0
+            mainWindow.threadsVisible = true
+            mainWindow.activePlugin = "build"
+            mainWindow.pluginPanelVisible = true
+            break
+        case "plugin-peripherals":
+            mainWindow.activePage = 0
+            mainWindow.threadsVisible = true
+            mainWindow.activePlugin = "peripherals"
+            mainWindow.pluginPanelVisible = true
+            break
         case "plugin-watch":
             mainWindow.activePage = 0
             mainWindow.threadsVisible = true
@@ -108,6 +130,24 @@ QtObject {
             mainWindow.activePage = 0
             mainWindow.threadsVisible = true
             mainWindow.activePlugin = "audit"
+            mainWindow.pluginPanelVisible = true
+            break
+        case "plugin-trace":
+            mainWindow.activePage = 0
+            mainWindow.threadsVisible = true
+            mainWindow.activePlugin = "trace"
+            mainWindow.pluginPanelVisible = true
+            break
+        case "plugin-logic":
+            mainWindow.activePage = 0
+            mainWindow.threadsVisible = true
+            mainWindow.activePlugin = "logic"
+            mainWindow.pluginPanelVisible = true
+            break
+        case "plugin-hil":
+            mainWindow.activePage = 0
+            mainWindow.threadsVisible = true
+            mainWindow.activePlugin = "hil"
             mainWindow.pluginPanelVisible = true
             break
         case "plugin-maximized":

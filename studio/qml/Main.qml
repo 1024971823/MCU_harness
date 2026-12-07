@@ -155,6 +155,26 @@ ApplicationWindow {
                 aiConnectDlg.openWithTab("api", reason || "")
             }
         }
+        function onBuildFinished(ok, summary) {
+            win.showToast(summary, ok ? "success" : "error")
+        }
+        function onWorkspaceChangeReverted(path, ok, message) {
+            win.showToast(message, ok ? "success" : "error")
+        }
+        function onConversationCompacted(compacted, previousCount, messageCount) {
+            if (compacted) {
+                win.showToast(qsTr("Context compacted: %1 -> %2 messages").arg(previousCount).arg(messageCount), "info")
+            }
+        }
+        function onTraceActionFinished(action, ok, message) {
+            if (message && message.length > 0) win.showToast(message, ok ? "success" : "error")
+        }
+        function onLogicActionFinished(ok, message) {
+            if (message && message.length > 0) win.showToast(message, ok ? "success" : "error")
+        }
+        function onHilActionFinished(ok, message) {
+            if (message && message.length > 0) win.showToast(message, ok ? "success" : "error")
+        }
     }
 
     // Global Application Shortcuts
@@ -254,20 +274,30 @@ ApplicationWindow {
 
     // Internal components for full-screen maximized plugin page (StackLayout index 5)
     Component { id: maxProbeComp; ProbePlugin {} }
+    Component { id: maxBuildComp; BuildPlugin {} }
+    Component { id: maxPeriphComp; PeripheralsPlugin {} }
     Component { id: maxWatchComp; WatchPlugin {} }
     Component { id: maxRtosComp; RtosPlugin {} }
     Component { id: maxConsoleComp; ConsolePlugin {} }
     Component { id: maxAuditComp; AuditPlugin {} }
     Component { id: maxEngineComp; EngineLogPlugin {} }
+    Component { id: maxTraceComp; TracePlugin {} }
+    Component { id: maxLogicComp; LogicPlugin {} }
+    Component { id: maxHilComp; HilPlugin {} }
 
     function maxComponentForPlugin(id) {
         switch (id) {
-        case "probe":   return maxProbeComp
-        case "watch":   return maxWatchComp
+        case "probe":       return maxProbeComp
+        case "build":       return maxBuildComp
+        case "peripherals": return maxPeriphComp
+        case "watch":       return maxWatchComp
         case "rtos":    return maxRtosComp
         case "console": return maxConsoleComp
         case "audit":   return maxAuditComp
         case "engine":  return maxEngineComp
+        case "trace":   return maxTraceComp
+        case "logic":   return maxLogicComp
+        case "hil":     return maxHilComp
         default:        return maxProbeComp
         }
     }
@@ -456,6 +486,14 @@ ApplicationWindow {
                                     function onToastRequested(msg, level) {
                                         win.showToast(msg, level)
                                     }
+                                    function onAskAgentRequested(prompt) {
+                                        win.openPage(0)
+                                        chatPg.viewMode = "chat"
+                                        Workbench.sendMessage(prompt)
+                                    }
+                                    function onOpenPluginRequested(pluginId) {
+                                        win.openPlugin(pluginId)
+                                    }
                                 }
                             }
                         }
@@ -470,6 +508,14 @@ ApplicationWindow {
                         onMaximizeRequested: win.maximizePlugin()
                         onCloseRequested: win.pluginPanelVisible = false
                         onToastRequested: function(msg, level) { win.showToast(msg, level) }
+                        onAskAgentRequested: function(prompt) {
+                            win.openPage(0)
+                            chatPg.viewMode = "chat"
+                            Workbench.sendMessage(prompt)
+                        }
+                        onOpenPluginRequested: function(pluginId) {
+                            win.openPlugin(pluginId)
+                        }
                     }
                 }
             }
@@ -528,9 +574,36 @@ ApplicationWindow {
                 chatPg.focusComposer()
             }
             else if (actionId === "probeConnect") Workbench.probeConnect(Settings.probeBackend || "jlink")
+            else if (actionId === "discoverProbes") {
+                win.openPlugin("probe")
+                Workbench.discoverProbes()
+            }
             else if (actionId === "probeDisconnect") Workbench.probeDisconnect()
             else if (actionId === "probeHalt") Workbench.probeHalt()
             else if (actionId === "probeResume") Workbench.probeResume()
+            else if (actionId === "buildFirmware") {
+                win.openPlugin("build")
+                Workbench.runBuild(false, false)
+            }
+            else if (actionId === "buildAndFlash") {
+                win.openPlugin("build")
+                Workbench.runBuild(false, true)
+            }
+            else if (actionId === "refreshFootprint") {
+                win.openPlugin("build")
+                Workbench.refreshFootprint()
+            }
+            else if (actionId === "diagnoseCrash") {
+                win.openPlugin("peripherals")
+                Workbench.runCrashDiagnosis(false)
+            }
+            else if (actionId === "compactContext") {
+                Workbench.compactConversation()
+            }
+            else if (actionId === "reviewChanges") {
+                win.openPage(0)
+                if (chatPg.changesDrawer) chatPg.changesDrawer.open()
+            }
             else if (actionId === "probeFlash") {
                 var fw = (Workbench.target && Workbench.target.elfPath) ? Workbench.target.elfPath : ""
                 if (fw.length === 0) {

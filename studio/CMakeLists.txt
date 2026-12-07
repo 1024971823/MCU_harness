@@ -258,6 +258,7 @@ set(STUDIO_QML_FILES
     qml/components/RhineBootOverlay.qml
     qml/components/OrbitalGauge.qml
     qml/components/TelemetryBarChart.qml
+    qml/components/LiveWaveformCanvas.qml
     qml/components/SignalChainDiagram.qml
     qml/components/DataFlowDiagram.qml
     qml/shell/NavRail.qml
@@ -282,12 +283,19 @@ set(STUDIO_QML_FILES
     qml/chat/ChatEmptyState.qml
     qml/chat/ProjectTelemetryView.qml
     qml/chat/SkillPicker.qml
+    qml/chat/ContextMentionPopup.qml
+    qml/chat/ChangesDrawer.qml
     qml/plugins/ProbePlugin.qml
+    qml/plugins/BuildPlugin.qml
+    qml/plugins/PeripheralsPlugin.qml
     qml/plugins/WatchPlugin.qml
     qml/plugins/RtosPlugin.qml
     qml/plugins/ConsolePlugin.qml
     qml/plugins/AuditPlugin.qml
     qml/plugins/EngineLogPlugin.qml
+    qml/plugins/TracePlugin.qml
+    qml/plugins/LogicPlugin.qml
+    qml/plugins/HilPlugin.qml
     qml/dialogs/CommandPalette.qml
     qml/dialogs/AiConnectDialog.qml
     qml/dialogs/ApprovalDialog.qml

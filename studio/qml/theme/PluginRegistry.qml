@@ -17,6 +17,24 @@ QtObject {
             tags: [qsTr("SWD"), qsTr("Registers"), qsTr("Fault")]
         },
         {
+            id: "build",
+            name: qsTr("Build & Footprint"),
+            description: qsTr("CMake/Make firmware build, one-click flash, Flash/RAM footprint, and AI compiler fixes"),
+            icon: "hammer",
+            hue: Theme.hueOrange,
+            category: "hardware",
+            tags: [qsTr("Build"), qsTr("Flash"), qsTr("Footprint")]
+        },
+        {
+            id: "peripherals",
+            name: qsTr("SVD & Fault"),
+            description: qsTr("HardFault crash forensics, live CMSIS-SVD register bitfields, and peripheral doctor"),
+            icon: "microchip",
+            hue: Theme.hueViolet,
+            category: "debug",
+            tags: [qsTr("SVD"), qsTr("Registers"), qsTr("HardFault")]
+        },
+        {
             id: "watch",
             name: qsTr("Live Watch"),
             description: qsTr("DWARF symbol live watch, real-time variable sampling, and memory expressions"),
@@ -60,38 +78,37 @@ QtObject {
             hue: Theme.hueSlate,
             category: "observability",
             tags: [qsTr("RPC"), qsTr("Runtime"), qsTr("Trace")]
-        }
-    ]
-
-    readonly property var comingSoon: [
+        },
+        {
+            id: "trace",
+            name: qsTr("DWT Trace"),
+            description: qsTr("Non-intrusive PC hotspot profiling, CYCCNT speed, and DWT hardware watchpoints"),
+            icon: "timer",
+            hue: Theme.hueOrange,
+            category: "debug",
+            tags: [qsTr("DWT"), qsTr("Profiler"), qsTr("Watchpoint")]
+        },
         {
             id: "logic",
             name: qsTr("Logic Analyzer"),
-            description: qsTr("Protocol decoder for SPI, I2C, CAN, and SWO digital bus captures"),
+            description: qsTr("Digital CSV edge/duty metrics and sigrok SPI, I2C, UART, PWM & CAN protocol decoding"),
             icon: "activity",
             hue: Theme.huePink,
             category: "hardware",
-            tags: [qsTr("SPI/I2C"), qsTr("Decoder")]
+            tags: [qsTr("SPI/I2C"), qsTr("Decoder"), qsTr("CSV")]
         },
         {
             id: "hil",
             name: qsTr("HIL Runner"),
-            description: qsTr("Automated hardware-in-the-loop regression suites and fixture assertions"),
+            description: qsTr("Automated hardware-in-the-loop regression suites and mandatory Safe-Off assertions"),
             icon: "flask-conical",
             hue: Theme.hueLime,
             category: "safety",
-            tags: [qsTr("Fixtures"), qsTr("CI")]
-        },
-        {
-            id: "trace",
-            name: qsTr("ITM / ETM Trace"),
-            description: qsTr("Cycle-accurate instruction profiling, PC sampling, and timing flamegraphs"),
-            icon: "timer",
-            hue: Theme.hueOrange,
-            category: "debug",
-            tags: [qsTr("ITM"), qsTr("Profiler")]
+            tags: [qsTr("Fixtures"), qsTr("Safe-Off"), qsTr("CI")]
         }
     ]
+
+    readonly property var comingSoon: []
 
     function byId(id) {
         if (!id) return null
