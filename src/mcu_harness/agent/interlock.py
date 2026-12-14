@@ -256,7 +256,7 @@ def _shell_path_in_workspace(raw: str, root: Path) -> bool:
         return False
     try:
         _resolve_workspace_path(root, raw)
-    except ValueError:
+    except (ValueError, OSError, RuntimeError):
         return False
     return True
 

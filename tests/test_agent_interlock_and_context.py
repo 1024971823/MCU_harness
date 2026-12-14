@@ -463,6 +463,9 @@ class TestReadonlyShellClassifier(unittest.TestCase):
         (self.root / "link.txt").symlink_to(secret)
         self.assertFalse(is_safe_readonly_shell_command("cat link.txt", self.root))
 
+        (self.root / "loop").symlink_to(self.root / "loop")
+        self.assertFalse(is_safe_readonly_shell_command("cat loop", self.root))
+
         # 工作区内伪造的同名程序（PATH 含工作区时）不得被自动放行
         fake = self.root / "cat"
         fake.write_text("#!/bin/sh\ntouch pwned\n", encoding="utf-8")
