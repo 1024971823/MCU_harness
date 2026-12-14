@@ -21,12 +21,13 @@ from pathlib import Path
 
 from mcu_harness.config.manifest import infer_mcu_traits
 
-from .base import DebugProbe, FlashResult, ProbeError, ProbeInfo, ResetResult
+from .base import DebugProbe, FlashResult, ProbeError, ProbeInfo, ResetResult, normalize_core_reg_names
 from .jlink import normalize_device, normalize_interface, normalize_speed
 
 _TCL_END = b"\x1a"
 _RE_HEX_OR_INT = re.compile(r"0x[0-9a-fA-F]+|\d+")
 _RE_REG_VAL = re.compile(r":\s*(0x[0-9a-fA-F]+)\b")
+_TCL_UNSAFE_PATH_CHARS = frozenset('{}[]$\\;"')
 
 _DEFAULT_OPENOCD_REGS = (
     "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7",
@@ -324,7 +325,8 @@ class OpenOCDProbe(DebugProbe):
 
     def read_core_regs(self, names: list[str] | None = None) -> dict[str, int]:
         self._require_connected()
-        wanted = [n.strip().lower() for n in names] if names else list(_DEFAULT_OPENOCD_REGS)
+        names = normalize_core_reg_names(names)
+        wanted = names if names else list(_DEFAULT_OPENOCD_REGS)
         out: dict[str, int] = {}
         for rname in wanted:
             resp = self._tcl_cmd(f"capture {{reg {rname}}}")
@@ -372,7 +374,7 @@ class OpenOCDProbe(DebugProbe):
         if p.suffix.lower() == ".bin" and address is None:
             raise ProbeError("Flashing a raw .bin file requires specifying a base address (e.g. 0x08000000)")
 
-        escaped_path = p.as_posix()
+        escaped_path = _tcl_safe_path(p)
         parts = [f"flash write_image erase {{{escaped_path}}}"]
         if address is not None:
             parts[0] += f" 0x{address:08X}"
@@ -408,3 +410,15 @@ class OpenOCDProbe(DebugProbe):
     def _require_connected(self) -> None:
         if not self.is_connected():
             raise ProbeError("OpenOCD is not connected (call connect() first)")
+
+
+def _tcl_safe_path(p: Path) -> str:
+    """返回可安全嵌入 TCL 花括号参数的 POSIX 路径；含 TCL 元字符或控制字符时拒绝。"""
+    path_str = p.as_posix()
+    bad = sorted({ch for ch in path_str if ch in _TCL_UNSAFE_PATH_CHARS or ord(ch) < 0x20 or ord(ch) == 0x7F})
+    if bad:
+        raise ProbeError(
+            f"Firmware path contains characters unsafe for OpenOCD TCL ({', '.join(repr(c) for c in bad)}): {path_str!r}; "
+            "rename or move the file"
+        )
+    return path_str

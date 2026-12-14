@@ -47,7 +47,7 @@ from mcu_harness.hil import (
     run_hil_suite as _run_hil_suite,
 )
 from mcu_harness.log import default_rtt_collector, default_uart_collector, list_serial_ports
-from mcu_harness.probe import PeripheralSnapshot, default_probe_manager, inspect_peripheral_registers
+from mcu_harness.probe import PeripheralSnapshot, default_probe_manager, inspect_peripheral_registers, normalize_core_reg_names
 from mcu_harness.rtos import RtosError, inspect_rtos as _run_inspect_rtos
 from mcu_harness.safety import default_safety_guard
 from mcu_harness.svd import DecodedRegister, decode_register, find_peripheral, find_register, load_svd
@@ -371,6 +371,7 @@ def probe_control(
                 default_safety_guard.record_audit("reset", probe.info().device, detail=f"halt={halt_on_reset}")
                 return res.to_dict()
         if act == "regs":
+            reg_names = normalize_core_reg_names(reg_names)
             with default_probe_manager.session(device=eff_dev, backend=eff_backend) as probe:
                 halted_temp = probe.halt()
                 try:

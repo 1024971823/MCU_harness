@@ -176,6 +176,11 @@ def test_call_probe_and_inspect_peripheral_via_mcp(monkeypatch):
 
                 halted = _tool_data(await client.call_tool("probe_control", {"action": "halt"}))
                 assert halted["halted"] is True
+
+                bad_regs = _tool_data(
+                    await client.call_tool("probe_control", {"action": "regs", "reg_names": ["pc}; exec id; {"]})
+                )
+                assert "Invalid register name" in bad_regs["error"]
         finally:
             default_probe_manager.set_probe(None)
 

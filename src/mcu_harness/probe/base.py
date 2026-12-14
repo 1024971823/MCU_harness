@@ -7,12 +7,34 @@
 from __future__ import annotations
 
 import os
+import re
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
+from typing import Any
 
 
 class ProbeError(RuntimeError):
     """调试探针通信或参数错误。"""
+
+
+_RE_CORE_REG_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+
+
+def normalize_core_reg_names(names: Any) -> list[str] | None:
+    """校验并规范化核心寄存器名列表（仅允许 `[a-z][a-z0-9_]{0,31}`），非法输入抛 ProbeError。"""
+    if names is None:
+        return None
+    if isinstance(names, (str, bytes)) or not isinstance(names, (list, tuple)):
+        raise ProbeError("reg_names must be a list of register names")
+    out: list[str] = []
+    for item in names:
+        if not isinstance(item, str):
+            raise ProbeError(f"Invalid register name {item!r}: must be a string")
+        name = item.strip().lower()
+        if not _RE_CORE_REG_NAME.fullmatch(name):
+            raise ProbeError(f"Invalid register name {item!r}: only [a-z][a-z0-9_] (max 32 chars) is allowed")
+        out.append(name)
+    return out
 
 
 @dataclass

@@ -107,7 +107,7 @@ MCU_harness/
 
 无需依赖任何外部 IDE 或第三方 Python SDK（纯标准库即可运行 Python 引擎），内置 **27 个工具**（6 个工作区代码/Shell 工具 + 21 个嵌入式硬件与架构工具）：
 
-1. **多厂商模型路由与实时思考流配置**（优先级：`CLI 参数` > `mcu-harness.toml [agent]` > `~/.config/mcu-harness/agent.toml [agent]` > 环境变量 `MCU_AGENT_PROVIDER` / `MCU_AGENT_MODEL` / `MCU_AGENT_BASE_URL` / `MCU_AGENT_API_KEY` / `MCU_AGENT_API_FORMAT` / `MCU_AGENT_EXTRA_HEADERS`）：
+1. **多厂商模型路由与实时思考流配置**（优先级：`CLI 参数` > `~/.config/mcu-harness/agent.toml [agent]` > 环境变量 `MCU_AGENT_PROVIDER` / `MCU_AGENT_MODEL` / `MCU_AGENT_BASE_URL` / `MCU_AGENT_API_KEY` / `MCU_AGENT_API_FORMAT` / `MCU_AGENT_EXTRA_HEADERS`；工程 `mcu-harness.toml [agent]` 仅可设置 `model` / `reasoning_effort` / `thinking_budget`，`provider` / `base_url` / `api_key` / `api_format` / `extra_headers` 会被忽略，防止第三方工程把 API Key 发往其服务器）：
    - **OpenAI 兼容生态**：`openai`、`deepseek`（`DEEPSEEK_API_KEY`）、`qwen`（`DASHSCOPE_API_KEY`）、`openrouter`（`OPENROUTER_API_KEY`），以及断网实验室本地模型 **`ollama` / `vllm`**（支持 `delta.reasoning_content` 与 `<think>...</think>` 分片解析）；
    - **Anthropic Claude**：`anthropic`（`ANTHROPIC_API_KEY` + `MCU_AGENT_THINKING_BUDGET`，支持 SSE `thinking_delta` 与签名思考块回传）；
    - **Google Gemini**：`gemini`（`GEMINI_API_KEY`，支持 `:streamGenerateContent?alt=sse` 与 `thought: true` 思考流）；

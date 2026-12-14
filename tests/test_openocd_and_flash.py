@@ -335,6 +335,43 @@ class TestOpenOCDProbeRealSocket(unittest.TestCase):
 
             self.assertFalse(probe.is_connected())
 
+    def test_openocd_rejects_tcl_injection_in_reg_names_and_flash_paths(self) -> None:
+        with FakeOpenOCDTclServer() as srv, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with OpenOCDProbe(
+                device="STM32H563ZI",
+                interface="SWD",
+                speed=4000,
+                host="127.0.0.1",
+                tcl_port=srv.port,
+                spawn_server=False,
+            ) as probe:
+                for bad in (
+                    ["pc}; exec id; {"],
+                    ["pc", "r0 [exec id]"],
+                    ["$x"],
+                    ["pc\nexec id"],
+                    ["pc;exec"],
+                    [""],
+                    "pc",
+                ):
+                    before = list(srv.commands)
+                    with self.assertRaisesRegex(ProbeError, "reg_names|Invalid register name"):
+                        probe.read_core_regs(bad)  # type: ignore[arg-type]
+                    self.assertEqual(srv.commands, before, msg=f"TCL sent for {bad!r}")
+
+                self.assertEqual(probe.read_core_regs([" PC "]), {"pc": 0x08000200})
+
+                for name in ("a}; exec id; {b.elf", "a[exec id].elf", "a$x.elf", "a;b.elf", "a\\b.elf", "a\nb.elf"):
+                    fw = root / name
+                    fw.write_bytes(_build_minimal_arm_elf())
+                    before = list(srv.commands)
+                    with self.assertRaisesRegex(ProbeError, "unsafe for OpenOCD TCL"):
+                        probe.flash(fw)
+                    self.assertEqual(srv.commands, before, msg=f"TCL sent for {name!r}")
+                self.assertEqual(srv.flashed_commands, [])
+                self.assertEqual(srv.verified_commands, [])
+
     def test_openocd_connect_unreachable_without_spawn_raises(self) -> None:
         # 获取一个已关闭监听的空闲端口号
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
