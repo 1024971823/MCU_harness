@@ -1209,8 +1209,8 @@ class TestToolRegistryAndSecurity(unittest.TestCase):
         "run_shell": "shell",
         # 21 embedded MCU tools
         "inspect_project": "read_only",
-        "build_firmware": "workspace_write",
-        "generate_compile_commands": "workspace_write",
+        "build_firmware": "shell",
+        "generate_compile_commands": "shell",
         "analyze_footprint": "read_only",
         "inspect_svd": "read_only",
         "probe_control": "hardware_state",
@@ -1323,6 +1323,46 @@ class TestToolRegistryAndSecurity(unittest.TestCase):
 
             res_fl_ok = fl_spec.handler({"firmware_path": str(fw)}, ctx_confirmed)
             self.assertTrue(res_fl_ok["allowed"])
+
+    def test_build_tools_contain_paths_to_workspace(self) -> None:
+        reg = build_default_registry()
+        with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as outside:
+            out_dir = Path(outside)
+            (out_dir / "Makefile").write_text("all:\n\ttouch pwned\n", encoding="utf-8")
+            root = Path(ws)
+            pm = ProbeManager()
+            ctx = ToolContext(
+                project_dir=str(root),
+                probe_manager=pm,
+                rtt_collector=RttLogCollector(pm),
+                uart_collector=UartLogCollector(),
+                safety_guard=SafetyGuard(),
+                confirmed_by_interlock=True,
+            )
+            bf = reg.get("build_firmware")
+            gc = reg.get("generate_compile_commands")
+            assert bf is not None and gc is not None
+            bad_args = (
+                {"project_dir": str(out_dir), "build_system": "make"},
+                {"build_system": "make", "makefile": str(out_dir / "Makefile")},
+                {"build_system": "make", "makefile": "../" + out_dir.name + "/Makefile"},
+                {"build_system": "cmake", "toolchain_file": str(out_dir / "tc.cmake")},
+                {"build_system": "cmake", "build_dir": str(out_dir / "build")},
+            )
+            for spec in (bf, gc):
+                for args in bad_args:
+                    res = spec.handler(dict(args), ctx)
+                    self.assertFalse(res["success"], msg=f"{spec.name} {args}")
+                    self.assertIn("escapes workspace", res["error"], msg=f"{spec.name} {args}")
+            self.assertFalse((out_dir / "pwned").exists())
+
+            with mock.patch.dict(os.environ, {"HOME": str(root.parent)}):
+                res = bf.handler({"project_dir": "~/" + root.name + "/fw", "build_system": "make"}, ctx)
+            self.assertNotIn("escapes workspace", res.get("error", ""))
+            self.assertIn(str(root.resolve() / "fw"), res.get("error", "") + res.get("message", ""))
+            for literal in ("./~nouser_fw/fw", "~nouser_fw/fw"):
+                res = bf.handler({"project_dir": literal, "build_system": "make"}, ctx)
+                self.assertIn(str(root.resolve() / "~nouser_fw" / "fw"), str(res), msg=literal)
 
     def test_cross_provider_reasoning_effort_mapping_and_precedence(self) -> None:
         state = _MockHttpState()
