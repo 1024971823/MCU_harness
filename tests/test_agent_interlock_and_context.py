@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -259,8 +260,8 @@ class TestHarnessInterlock(unittest.TestCase):
                     approver=auto_approver,
                 ).allowed
             )
-            for safe_cmd in ("ls -la", "cat src/main.c", "git status", "git diff HEAD", "git log -n 5", "pwd"):
-                self.assertTrue(is_safe_readonly_shell_command(safe_cmd), msg=safe_cmd)
+            for safe_cmd in ("ls -la", "cat src/main.c", "grep -rn main src", "rg -n main", "find . -name '*.c'", "pwd"):
+                self.assertTrue(is_safe_readonly_shell_command(safe_cmd, tmp), msg=safe_cmd)
                 res = inter_a.authorize(
                     "run_shell",
                     "shell",
@@ -278,8 +279,10 @@ class TestHarnessInterlock(unittest.TestCase):
                 "git reset --hard",
                 "ls; whoami",
                 "echo $(id)",
+                "rg --pre sh . run.sh",
+                "git status",
             ):
-                self.assertFalse(is_safe_readonly_shell_command(unsafe_cmd), msg=unsafe_cmd)
+                self.assertFalse(is_safe_readonly_shell_command(unsafe_cmd, tmp), msg=unsafe_cmd)
                 res = inter_a.authorize(
                     "run_shell",
                     "shell",
@@ -288,7 +291,7 @@ class TestHarnessInterlock(unittest.TestCase):
                     approver=auto_approver,
                 )
                 self.assertFalse(res.allowed, msg=f"Expected auto_safe to gate {unsafe_cmd!r}")
-            self.assertEqual(len(auto_calls), 6)
+            self.assertEqual(len(auto_calls), 8)
 
             mem_res = inter_a.authorize(
                 "write_memory",
@@ -298,7 +301,7 @@ class TestHarnessInterlock(unittest.TestCase):
                 approver=auto_approver,
             )
             self.assertFalse(mem_res.allowed)
-            self.assertEqual(len(auto_calls), 7)
+            self.assertEqual(len(auto_calls), 9)
 
             # 3. read_only 模式：放行只读工具，拒绝一切变更
             inter_ro = HarnessInterlock(mode="read_only", safety_guard=SafetyGuard())
@@ -377,6 +380,130 @@ class TestHarnessInterlock(unittest.TestCase):
             self.assertFalse(log_w.allowed)
             assert log_w.request is not None
             self.assertEqual(log_w.request.risk_level, "hardware_state")
+
+
+class TestReadonlyShellClassifier(unittest.TestCase):
+    """auto_safe 自动放行的只读 shell 命令必须拒绝能执行程序、写文件或越界读取的参数。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+        (self.root / "run.sh").write_text("#!/bin/sh\ntouch pwned\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_allows_plain_readonly_commands_inside_workspace(self) -> None:
+        for cmd in (
+            "ls",
+            "ls -la src",
+            "cat src/main.c",
+            "head -n 5 src/main.c",
+            "head -20 src/main.c",
+            "tail -n +2 src/main.c",
+            "wc -l src/main.c",
+            "stat -c %s src/main.c",
+            "grep -rn main src",
+            "grep -e main -- src/main.c",
+            "rg -n -g '*.c' main src",
+            "rg --type c -i main",
+            "rg --files",
+            "rg --files src",
+            "rg --type-list",
+            "rg -n '#include' src",
+            "find . -name '*.c' -type f",
+            "find src -maxdepth 2 -newer src/main.c -print",
+            "which ls",
+            "uname -a",
+            "whoami",
+            "pwd",
+        ):
+            self.assertTrue(is_safe_readonly_shell_command(cmd, self.root), msg=cmd)
+
+    def test_rejects_flag_and_path_bypasses(self) -> None:
+        for cmd in (
+            "rg --pre sh . run.sh",
+            "rg --pre=sh main",
+            "rg --pre-glob '*' --pre sh main",
+            "rg -z main",
+            "rg -f /etc/passwd src",
+            "git diff --output=/tmp/x",
+            "git status",
+            "git -c core.fsmonitor=./run.sh status",
+            "git log --ext-diff -p",
+            "git branch",
+            "find . -fprint /tmp/x",
+            "find . -fprintf /tmp/x %p",
+            "find . -fls /tmp/x",
+            "find . -exec sh run.sh ;",
+            "find / -name id_rsa",
+            "find -L . -name x",
+            "tree -o /tmp/x",
+            "tree -R -H . src",
+            "cat /etc/passwd",
+            "cat ../../etc/passwd",
+            "head ~/.ssh/id_ed25519",
+            "grep -r key /home",
+            "grep -f /etc/shadow src/main.c",
+            "file -C -m src/main.c",
+            "tail -f src/main.c",
+            "cat src/*.c",
+            "./run.sh",
+            "/bin/cat src/main.c",
+            "sh run.sh",
+            "pwd extra",
+            "cat src/main.c # note",
+            "cat src/main.c\\",
+            "cat ' src/main.c'",
+        ):
+            self.assertFalse(is_safe_readonly_shell_command(cmd, self.root), msg=cmd)
+
+    def test_rejects_symlink_escape_and_workspace_executable(self) -> None:
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        secret = Path(outside.name) / "secret.txt"
+        secret.write_text("top secret\n", encoding="utf-8")
+        (self.root / "link.txt").symlink_to(secret)
+        self.assertFalse(is_safe_readonly_shell_command("cat link.txt", self.root))
+
+        (self.root / "loop").symlink_to(self.root / "loop")
+        self.assertFalse(is_safe_readonly_shell_command("cat loop", self.root))
+
+        # 工作区内伪造的同名程序（PATH 含工作区时）不得被自动放行
+        fake = self.root / "cat"
+        fake.write_text("#!/bin/sh\ntouch pwned\n", encoding="utf-8")
+        fake.chmod(0o755)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = f"{self.root}{os.pathsep}{old_path}"
+        try:
+            self.assertFalse(is_safe_readonly_shell_command("cat src/main.c", self.root))
+        finally:
+            os.environ["PATH"] = old_path
+
+    def test_rg_argv_ignores_ripgrep_config(self) -> None:
+        from mcu_harness.agent.interlock import safe_readonly_shell_argv
+
+        argv = safe_readonly_shell_argv("rg -n main src", self.root)
+        if argv is None:
+            self.skipTest("ripgrep not installed")
+        self.assertEqual(argv[1:], ["--no-config", "-n", "main", "src"])
+
+    def test_auto_safe_interlock_gates_bypasses(self) -> None:
+        inter = HarnessInterlock(mode="auto_safe", safety_guard=SafetyGuard())
+        calls: list[ApprovalRequest] = []
+
+        def deny(req: ApprovalRequest) -> ApprovalDecision:
+            calls.append(req)
+            return ApprovalDecision(approved=False, scope="deny", reason="test")
+
+        for cmd in ("rg --pre sh . run.sh", "git diff --output=/tmp/x", "find . -fprint /tmp/x",
+                    "tree -o /tmp/x", "cat /etc/passwd"):
+            res = inter.authorize("run_shell", "shell", {"command": cmd}, project_dir=str(self.root), approver=deny)
+            self.assertFalse(res.allowed, msg=cmd)
+        self.assertEqual(len(calls), 5)
+        self.assertFalse((self.root / "pwned").exists())
 
 
 class TestContextStatusCardAndPlaybooks(unittest.TestCase):

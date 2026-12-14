@@ -1190,6 +1190,13 @@ class TestWorkspaceTools(unittest.TestCase):
             self.assertFalse(sh["timed_out"])
             self.assertIn("hello-ws", sh["stdout"])
 
+            # 自动放行的只读命令以 argv（shell=False）执行：rg --pre 等被拒绝的参数不会执行 run.sh
+            (root / "run.sh").write_text("#!/bin/sh\ntouch pwned\n", encoding="utf-8")
+            sh_ro = tool_run_shell(str(root), "cat 'src/main.c'")
+            self.assertEqual(sh_ro["return_code"], 0)
+            self.assertIn("int z = 42;", sh_ro["stdout"])
+            self.assertFalse((root / "pwned").exists())
+
 
 class TestToolRegistryAndSecurity(unittest.TestCase):
     EXPECTED_TOOLS: dict[str, str] = {
