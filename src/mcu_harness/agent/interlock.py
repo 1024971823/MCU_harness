@@ -354,6 +354,9 @@ def safe_readonly_shell_argv(command: str, project_dir: str | os.PathLike | None
         return None
     try:
         tokens = shlex.split(cmd)
+        # sh 会把未加引号的 `#` 当作注释；与 argv 解析不一致时交由人工审批
+        if shlex.split(cmd, comments=True) != tokens:
+            return None
     except ValueError:
         return None
     if not tokens:

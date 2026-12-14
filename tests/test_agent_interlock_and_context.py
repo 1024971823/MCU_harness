@@ -409,6 +409,7 @@ class TestReadonlyShellClassifier(unittest.TestCase):
             "grep -e main -- src/main.c",
             "rg -n -g '*.c' main src",
             "rg --type c -i main",
+            "rg -n '#include' src",
             "find . -name '*.c' -type f",
             "find src -maxdepth 2 -newer src/main.c -print",
             "which ls",
@@ -450,6 +451,7 @@ class TestReadonlyShellClassifier(unittest.TestCase):
             "/bin/cat src/main.c",
             "sh run.sh",
             "pwd extra",
+            "cat src/main.c # note",
             "cat src/main.c\\",
             "cat ' src/main.c'",
         ):
