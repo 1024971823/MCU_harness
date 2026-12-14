@@ -68,6 +68,7 @@ class _ShellProgramSpec:
     pattern_flags: frozenset[str] = frozenset()
     numeric_flag: bool = False
     pattern_first: bool = False
+    no_pattern_flags: frozenset[str] = frozenset()
     positionals_are_paths: bool = True
     max_positionals: int | None = None
 
@@ -170,6 +171,7 @@ _SAFE_READONLY_SHELL_SPECS: dict[str, _ShellProgramSpec] = {
         ),
         pattern_flags=_fs("-e", "--regexp"),
         pattern_first=True,
+        no_pattern_flags=_fs("--files", "--type-list"),
     ),
 }
 
@@ -308,7 +310,7 @@ def _check_program_args(spec: _ShellProgramSpec, args: list[str], root: Path) ->
             if flag not in spec.flags:
                 return False
 
-    if spec.pattern_first and not has_pattern_flag:
+    if spec.pattern_first and not has_pattern_flag and not any(a in spec.no_pattern_flags for a in args):
         if not positionals:
             return False
         positionals = positionals[1:]
