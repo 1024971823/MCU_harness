@@ -7,12 +7,41 @@
 from __future__ import annotations
 
 import os
+import re
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
+from typing import Any
 
 
 class ProbeError(RuntimeError):
     """调试探针通信或参数错误。"""
+
+
+_RE_CORE_REG_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_RE_NATIVE_CORE_REG_NAME = re.compile(r"(?=.{1,32}$)[a-z][a-z0-9_]*(?: \([a-z][a-z0-9_]*\))?")
+
+
+def normalize_core_reg_names(names: Any, *, allow_native: bool = False) -> list[str] | None:
+    """校验并规范化核心寄存器名列表，非法输入抛 ProbeError。
+
+    默认仅允许 `[a-z][a-z0-9_]{0,31}`；`allow_native=True` 额外允许 J-Link 原生名如 `r13 (sp)`
+    （后端如 OpenOCD 仍会以严格模式再次校验）。
+    """
+    pattern = _RE_NATIVE_CORE_REG_NAME if allow_native else _RE_CORE_REG_NAME
+    if names is None:
+        return None
+    if isinstance(names, (str, bytes)) or not isinstance(names, (list, tuple)):
+        raise ProbeError("reg_names must be a list of register names")
+    out: list[str] = []
+    for item in names:
+        if not isinstance(item, str):
+            raise ProbeError(f"Invalid register name {item!r}: must be a string")
+        name = item.strip().lower()
+        if not pattern.fullmatch(name):
+            allowed = "[a-z][a-z0-9_] or 'name (alias)'" if allow_native else "[a-z][a-z0-9_]"
+            raise ProbeError(f"Invalid register name {item!r}: only {allowed} (max 32 chars) is allowed")
+        out.append(name)
+    return out
 
 
 @dataclass

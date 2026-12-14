@@ -2376,10 +2376,15 @@ def create_provider(
     """按优先级解析配置并创建对应的 `LlmProvider` 实例。
 
     优先级：
-        显式入参 > `<project_dir>/mcu-harness.toml` `[agent]` > `~/.config/mcu-harness/agent.toml` `[agent]`
+        显式入参 > `~/.config/mcu-harness/agent.toml` `[agent]`
         > 环境变量 (`MCU_AGENT_PROVIDER`, `MCU_AGENT_MODEL`, `MCU_AGENT_BASE_URL`, `MCU_AGENT_API_KEY`,
           `MCU_AGENT_API_FORMAT`, `MCU_AGENT_EXTRA_HEADERS`)
         > 厂商默认 preset（及厂商标准 API Key 环境变量）。
+
+    工程目录 TOML 来自不可信的第三方仓库，只允许提供 `model`（仅当其未声明 `provider` 或与生效 provider 一致时）
+    / `reasoning_effort` / `thinking_budget`；
+    端点与凭据字段（`provider` / `base_url` / `api_key` / `api_format` / `extra_headers`）
+    只取自显式入参、用户配置与环境变量，防止打开的工程把用户 API Key 发往其指定的服务器。
     """
     proj_sec: dict[str, Any] = {}
     if project_dir:
@@ -2396,7 +2401,6 @@ def create_provider(
 
     eff_provider = _pick_first_str(
         provider,
-        proj_sec.get("provider"),
         user_sec.get("provider"),
         os.environ.get("MCU_AGENT_PROVIDER"),
         "openai",
@@ -2404,27 +2408,26 @@ def create_provider(
     assert eff_provider is not None
     eff_provider = eff_provider.lower()
 
+    proj_provider = _pick_first_str(proj_sec.get("provider"))
+    proj_model = proj_sec.get("model") if proj_provider is None or proj_provider.lower() == eff_provider else None
     eff_model = _pick_first_str(
         model,
-        proj_sec.get("model"),
+        proj_model,
         user_sec.get("model"),
         os.environ.get("MCU_AGENT_MODEL"),
     )
     eff_base_url = _pick_first_str(
         base_url,
-        proj_sec.get("base_url"),
         user_sec.get("base_url"),
         os.environ.get("MCU_AGENT_BASE_URL"),
     )
     eff_api_key = _pick_first_str(
         api_key,
-        proj_sec.get("api_key"),
         user_sec.get("api_key"),
         os.environ.get("MCU_AGENT_API_KEY"),
     )
     eff_api_format = _pick_first_str(
         api_format,
-        proj_sec.get("api_format"),
         user_sec.get("api_format"),
         os.environ.get("MCU_AGENT_API_FORMAT"),
         "openai",
@@ -2454,7 +2457,6 @@ def create_provider(
     for layer in (
         os.environ.get("MCU_AGENT_EXTRA_HEADERS"),
         user_sec.get("extra_headers"),
-        proj_sec.get("extra_headers"),
         extra_headers,
     ):
         if layer is not None and layer != "" and layer != {}:

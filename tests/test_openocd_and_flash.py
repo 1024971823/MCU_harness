@@ -25,6 +25,7 @@ from mcu_harness.probe import (
     OpenOCDProbe,
     ProbeError,
     ProbeManager,
+    normalize_core_reg_names,
 )
 from mcu_harness.probe.cli import main as probe_cli_main
 
@@ -334,6 +335,52 @@ class TestOpenOCDProbeRealSocket(unittest.TestCase):
                     probe.flash(elf_file, verify=True)
 
             self.assertFalse(probe.is_connected())
+
+    def test_openocd_rejects_tcl_injection_in_reg_names_and_flash_paths(self) -> None:
+        with FakeOpenOCDTclServer() as srv, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with OpenOCDProbe(
+                device="STM32H563ZI",
+                interface="SWD",
+                speed=4000,
+                host="127.0.0.1",
+                tcl_port=srv.port,
+                spawn_server=False,
+            ) as probe:
+                for bad in (
+                    ["pc}; exec id; {"],
+                    ["pc", "r0 [exec id]"],
+                    ["$x"],
+                    ["pc\nexec id"],
+                    ["pc;exec"],
+                    [""],
+                    "pc",
+                ):
+                    before = list(srv.commands)
+                    with self.assertRaisesRegex(ProbeError, "reg_names|Invalid register name"):
+                        probe.read_core_regs(bad)  # type: ignore[arg-type]
+                    self.assertEqual(srv.commands, before, msg=f"TCL sent for {bad!r}")
+
+                self.assertEqual(probe.read_core_regs([" PC "]), {"pc": 0x08000200})
+
+                self.assertEqual(normalize_core_reg_names(["R13 (SP)", "msplim_ns"], allow_native=True), ["r13 (sp)", "msplim_ns"])
+                for bad in (["pc}; exec id; {"], ["r13 (sp) [exec id]"], ["r13 (sp}"]):
+                    with self.assertRaisesRegex(ProbeError, "Invalid register name"):
+                        normalize_core_reg_names(bad, allow_native=True)
+                before = list(srv.commands)
+                with self.assertRaisesRegex(ProbeError, "Invalid register name"):
+                    probe.read_core_regs(["R13 (SP)"])
+                self.assertEqual(srv.commands, before)
+
+                for name in ("a}; exec id; {b.elf", "a[exec id].elf", "a$x.elf", "a;b.elf", "a\\b.elf", "a\nb.elf"):
+                    fw = root / name
+                    fw.write_bytes(_build_minimal_arm_elf())
+                    before = list(srv.commands)
+                    with self.assertRaisesRegex(ProbeError, "unsafe for OpenOCD TCL"):
+                        probe.flash(fw)
+                    self.assertEqual(srv.commands, before, msg=f"TCL sent for {name!r}")
+                self.assertEqual(srv.flashed_commands, [])
+                self.assertEqual(srv.verified_commands, [])
 
     def test_openocd_connect_unreachable_without_spawn_raises(self) -> None:
         # 获取一个已关闭监听的空闲端口号
