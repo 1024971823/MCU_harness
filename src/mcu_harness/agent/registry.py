@@ -133,11 +133,15 @@ def _resolve_project_dir(args: dict[str, Any], ctx: ToolContext) -> str:
     return ctx.project_dir
 
 
+def _expand_home(raw: str) -> str:
+    return os.path.expanduser(raw) if raw == "~" or raw.startswith("~/") else raw
+
+
 def _contain_build_path(ctx: ToolContext, base_dir: str, raw: Any) -> str | None:
     """将构建相关路径限制在工作区根目录内（相对路径基于 ``base_dir``），越界时抛出 `ValueError`。"""
     if raw is None or not str(raw).strip():
         return None
-    cand = Path(str(raw).strip()).expanduser()
+    cand = Path(_expand_home(str(raw).strip()))
     if not cand.is_absolute():
         cand = Path(base_dir) / cand
     return str(_resolve_workspace_path(ctx.project_dir, str(cand)))
@@ -147,7 +151,7 @@ def _resolve_build_project_dir(args: dict[str, Any], ctx: ToolContext) -> str:
     raw = args.get("project_dir")
     if raw is None or not str(raw).strip():
         return str(_resolve_workspace_path(ctx.project_dir, "."))
-    return str(_resolve_workspace_path(ctx.project_dir, str(Path(str(raw).strip()).expanduser())))
+    return str(_resolve_workspace_path(ctx.project_dir, _expand_home(str(raw).strip())))
 
 
 def _try_profile(ctx: ToolContext, project_dir: str | None = None) -> ProjectProfile | None:

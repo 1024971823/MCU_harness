@@ -1353,6 +1353,9 @@ class TestToolRegistryAndSecurity(unittest.TestCase):
                 res = bf.handler({"project_dir": "~/" + root.name + "/fw", "build_system": "make"}, ctx)
             self.assertNotIn("escapes workspace", res.get("error", ""))
             self.assertIn(str(root.resolve() / "fw"), res.get("error", "") + res.get("message", ""))
+            for literal in ("./~nouser_fw/fw", "~nouser_fw/fw"):
+                res = bf.handler({"project_dir": literal, "build_system": "make"}, ctx)
+                self.assertIn(str(root.resolve() / "~nouser_fw" / "fw"), res.get("error", ""), msg=literal)
 
     def test_cross_provider_reasoning_effort_mapping_and_precedence(self) -> None:
         state = _MockHttpState()
