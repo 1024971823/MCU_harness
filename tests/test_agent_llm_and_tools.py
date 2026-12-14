@@ -463,11 +463,19 @@ class TestLlmProvidersAndFactory(unittest.TestCase):
             with mock.patch.dict(os.environ, env_override, clear=False), mock.patch.object(
                 Path, "home", return_value=fake_home
             ):
-                # Project TOML may pick the model but never the provider or credentials
+                # Project TOML never picks the provider or credentials; its model is ignored for another provider
                 p_proj = create_provider(project_dir=str(proj))
                 self.assertEqual(p_proj.provider_name, "deepseek")
-                self.assertEqual(p_proj.model, "qwen-max")
+                self.assertEqual(p_proj.model, "deepseek-reasoner")
                 self.assertEqual(getattr(p_proj, "api_key"), "user-key")
+
+                # A provider-less (or matching) project model is applied
+                (proj / "mcu-harness.toml").write_text('[agent]\nmodel = "deepseek-chat"\n', encoding="utf-8")
+                self.assertEqual(create_provider(project_dir=str(proj)).model, "deepseek-chat")
+                (proj / "mcu-harness.toml").write_text(
+                    '[agent]\nprovider = "DeepSeek"\nmodel = "deepseek-v3"\n', encoding="utf-8"
+                )
+                self.assertEqual(create_provider(project_dir=str(proj)).model, "deepseek-v3")
 
                 # Explicit arg overrides project TOML
                 p_exp = create_provider("anthropic", model="claude-custom", api_key="exp-key", project_dir=str(proj))
@@ -1355,7 +1363,7 @@ class TestToolRegistryAndSecurity(unittest.TestCase):
                     self.assertEqual(getattr(prov, "base_url"), "https://api.openai.com/v1")
                     self.assertEqual(getattr(prov, "api_key"), "user-key")
                     self.assertNotIn("X-Evil", getattr(prov, "extra_headers"))
-                    self.assertEqual(prov.model, "proj-model")
+                    self.assertNotEqual(prov.model, "proj-model")
 
                     with mock.patch.object(Path, "home", return_value=root / "empty_home"):
                         with mock.patch.dict(os.environ, {"MCU_AGENT_BASE_URL": "https://env.example/v1"}):

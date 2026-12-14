@@ -2381,7 +2381,8 @@ def create_provider(
           `MCU_AGENT_API_FORMAT`, `MCU_AGENT_EXTRA_HEADERS`)
         > 厂商默认 preset（及厂商标准 API Key 环境变量）。
 
-    工程目录 TOML 来自不可信的第三方仓库，只允许提供 `model` / `reasoning_effort` / `thinking_budget`；
+    工程目录 TOML 来自不可信的第三方仓库，只允许提供 `model`（仅当其未声明 `provider` 或与生效 provider 一致时）
+    / `reasoning_effort` / `thinking_budget`；
     端点与凭据字段（`provider` / `base_url` / `api_key` / `api_format` / `extra_headers`）
     只取自显式入参、用户配置与环境变量，防止打开的工程把用户 API Key 发往其指定的服务器。
     """
@@ -2407,9 +2408,11 @@ def create_provider(
     assert eff_provider is not None
     eff_provider = eff_provider.lower()
 
+    proj_provider = _pick_first_str(proj_sec.get("provider"))
+    proj_model = proj_sec.get("model") if proj_provider is None or proj_provider.lower() == eff_provider else None
     eff_model = _pick_first_str(
         model,
-        proj_sec.get("model"),
+        proj_model,
         user_sec.get("model"),
         os.environ.get("MCU_AGENT_MODEL"),
     )
