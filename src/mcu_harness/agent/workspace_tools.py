@@ -354,11 +354,17 @@ def tool_run_shell(
     if not command or not command.strip():
         return {"error": "command must be a non-empty string"}
 
+    from mcu_harness.agent.interlock import safe_readonly_shell_argv
+
+    # 可自动放行的只读命令以 argv + shell=False 执行，保证实际执行的正是互锁校验过的参数；
+    # 其余命令只会在人工审批后到达这里，才交给 shell 解释。
+    argv = safe_readonly_shell_argv(command, root)
     try:
         proc = subprocess.run(
-            command,
-            shell=True,
+            argv if argv is not None else command,
+            shell=argv is None,
             cwd=str(root),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",

@@ -16,6 +16,7 @@ import difflib
 import os
 import re
 import shlex
+import shutil
 import threading
 import uuid
 from dataclasses import asdict, dataclass
@@ -23,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from mcu_harness.agent.workspace_tools import _resolve_workspace_path
 from mcu_harness.config.manifest import ProjectProfile, discover_project
 from mcu_harness.safety.guard import SafetyGuard, default_safety_guard
 from mcu_harness.svd.decoder import decode_register
@@ -51,41 +53,143 @@ _HARDWARE_DANGER_TOOLS: frozenset[str] = frozenset(
 _PROBE_READONLY_ACTIONS: frozenset[str] = frozenset({"info", "regs", "audit"})
 _PROBE_STATE_ACTIONS: frozenset[str] = frozenset({"connect", "disconnect", "halt", "resume", "reset"})
 
-# Shell 安全只读命令白名单（在 auto_safe 模式下自动放行，严格禁止任何管道/重定向/链式符号）
-_SHELL_META_RE = re.compile(r"[;&|`$><\r\n]")
-_SAFE_READONLY_SHELL_BINS: frozenset[str] = frozenset(
+# Shell 安全只读命令白名单（在 auto_safe 模式下自动放行，严格禁止任何管道/重定向/链式符号）。
+# 每个程序只允许显式列出的参数；能执行外部程序或写文件的参数（如 `rg --pre`、`find -fprint`、
+# `tree -o`）一律不在白名单内。`git` 会执行 `.git/config` / `.gitattributes` 中配置的命令
+# （fsmonitor、diff.external、textconv、clean filter），因此不再自动放行。
+_SHELL_META_RE = re.compile(r"[;&|`$><\r\n\\~]")
+_SHELL_GLOB_RE = re.compile(r"[*?\[\]{}]")
+
+
+@dataclass(frozen=True)
+class _ShellProgramSpec:
+    flags: frozenset[str] = frozenset()
+    value_flags: frozenset[str] = frozenset()
+    pattern_flags: frozenset[str] = frozenset()
+    numeric_flag: bool = False
+    pattern_first: bool = False
+    positionals_are_paths: bool = True
+    max_positionals: int | None = None
+
+
+def _fs(*items: str) -> frozenset[str]:
+    return frozenset(items)
+
+
+_LS_SPEC = _ShellProgramSpec(
+    flags=_fs(
+        "-a", "-A", "-l", "-h", "-R", "-t", "-r", "-S", "-1", "-d", "-F", "-p", "-i", "-s", "-n", "-g",
+        "-o", "-G", "-U", "-X", "-v", "-c", "-u", "-m", "-x", "-C", "-Q", "-b", "-B", "-k",
+        "--all", "--almost-all", "--human-readable", "--recursive", "--reverse", "--directory",
+        "--classify", "--inode", "--size", "--numeric-uid-gid", "--no-group", "--group-directories-first",
+        "--full-time", "--color", "--color=never", "--color=auto", "--color=always",
+    ),
+    value_flags=_fs("--sort", "--time-style", "-w", "--width", "-I", "--ignore", "--hide"),
+)
+
+_SAFE_READONLY_SHELL_SPECS: dict[str, _ShellProgramSpec] = {
+    "ls": _LS_SPEC,
+    "dir": _LS_SPEC,
+    "pwd": _ShellProgramSpec(flags=_fs("-L", "-P"), max_positionals=0),
+    "cat": _ShellProgramSpec(
+        flags=_fs("-n", "-b", "-A", "-s", "-E", "-T", "-v", "-e", "-t", "--number", "--number-nonblank",
+                  "--show-all", "--squeeze-blank", "--show-ends", "--show-tabs", "--show-nonprinting"),
+    ),
+    "head": _ShellProgramSpec(
+        flags=_fs("-q", "-v", "--quiet", "--silent", "--verbose"),
+        value_flags=_fs("-n", "-c", "--lines", "--bytes"),
+        numeric_flag=True,
+    ),
+    "tail": _ShellProgramSpec(
+        flags=_fs("-q", "-v", "--quiet", "--silent", "--verbose"),
+        value_flags=_fs("-n", "-c", "--lines", "--bytes"),
+        numeric_flag=True,
+    ),
+    "wc": _ShellProgramSpec(
+        flags=_fs("-l", "-w", "-c", "-m", "-L", "--lines", "--words", "--bytes", "--chars", "--max-line-length"),
+    ),
+    "file": _ShellProgramSpec(
+        flags=_fs("-b", "-i", "-L", "-h", "-z", "-k", "-N", "--brief", "--mime", "--mime-type",
+                  "--mime-encoding", "--dereference", "--no-dereference", "--keep-going"),
+    ),
+    "stat": _ShellProgramSpec(
+        flags=_fs("-L", "-f", "-t", "--dereference", "--file-system", "--terse"),
+        value_flags=_fs("-c", "--format", "--printf"),
+    ),
+    "which": _ShellProgramSpec(flags=_fs("-a"), positionals_are_paths=False),
+    "uname": _ShellProgramSpec(
+        flags=_fs("-a", "-s", "-n", "-r", "-v", "-m", "-p", "-i", "-o", "--all"),
+        max_positionals=0,
+    ),
+    "whoami": _ShellProgramSpec(max_positionals=0),
+    "id": _ShellProgramSpec(
+        flags=_fs("-u", "-g", "-G", "-n", "-r", "--user", "--group", "--groups", "--name", "--real"),
+        positionals_are_paths=False,
+        max_positionals=1,
+    ),
+    "tree": _ShellProgramSpec(
+        flags=_fs("-a", "-d", "-f", "-i", "-s", "-h", "-p", "-u", "-g", "-D", "-F", "-v", "-t", "-c",
+                  "-r", "-U", "-C", "-n", "-A", "-S", "-N", "-Q", "-q", "--noreport", "--dirsfirst",
+                  "--du", "--prune", "--ignore-case", "--matchdirs"),
+        value_flags=_fs("-L", "-I", "-P", "--filelimit", "--sort", "--charset"),
+    ),
+    "grep": _ShellProgramSpec(
+        flags=_fs(
+            "-n", "-i", "-y", "-r", "-l", "-L", "-c", "-v", "-w", "-x", "-E", "-F", "-G", "-P", "-H",
+            "-h", "-o", "-s", "-q", "-I", "-a", "-b", "-T", "-Z", "-z",
+            "--line-number", "--ignore-case", "--no-ignore-case", "--recursive", "--files-with-matches",
+            "--files-without-match", "--count", "--invert-match", "--word-regexp", "--line-regexp",
+            "--extended-regexp", "--fixed-strings", "--basic-regexp", "--perl-regexp", "--with-filename",
+            "--no-filename", "--only-matching", "--no-messages", "--quiet", "--silent", "--text",
+            "--byte-offset", "--initial-tab", "--null", "--null-data",
+            "--color", "--colour", "--color=never", "--color=auto", "--color=always",
+        ),
+        value_flags=_fs("-A", "-B", "-C", "-m", "--after-context", "--before-context", "--context",
+                        "--max-count", "--include", "--exclude", "--exclude-dir", "--label", "--binary-files"),
+        pattern_flags=_fs("-e", "--regexp"),
+        numeric_flag=True,
+        pattern_first=True,
+    ),
+    "rg": _ShellProgramSpec(
+        flags=_fs(
+            "-n", "-N", "-i", "-s", "-S", "-w", "-x", "-F", "-l", "-c", "-v", "-o", "-u", "-uu", "-H",
+            "-I", "-U", "-a", "-b", "-0", "-q", "-p",
+            "--line-number", "--no-line-number", "--ignore-case", "--case-sensitive", "--smart-case",
+            "--word-regexp", "--line-regexp", "--fixed-strings", "--files-with-matches",
+            "--files-without-match", "--count", "--count-matches", "--invert-match", "--only-matching",
+            "--hidden", "--no-ignore", "--no-ignore-vcs", "--no-heading", "--heading", "--with-filename",
+            "--no-filename", "--column", "--vimgrep", "--json", "--files", "--multiline", "--text",
+            "--byte-offset", "--null", "--quiet", "--pretty", "--trim", "--stats", "--no-messages",
+            "--type-list", "--no-config", "--color=never", "--color=auto", "--color=always",
+        ),
+        value_flags=_fs(
+            "-A", "-B", "-C", "-m", "-g", "-t", "-T", "-M", "-d",
+            "--after-context", "--before-context", "--context", "--max-count", "--glob", "--iglob",
+            "--type", "--type-not", "--max-columns", "--max-depth", "--max-filesize", "--sort",
+            "--sortr", "--color", "--colors", "--replace", "-r", "--context-separator", "--field-match-separator",
+        ),
+        pattern_flags=_fs("-e", "--regexp"),
+        pattern_first=True,
+    ),
+}
+
+_FIND_OPTION_FLAGS: frozenset[str] = frozenset({"-H", "-P"})
+_FIND_NOARG_TOKENS: frozenset[str] = frozenset(
     {
-        "ls",
-        "ll",
-        "la",
-        "dir",
-        "pwd",
-        "cat",
-        "head",
-        "tail",
-        "wc",
-        "file",
-        "stat",
-        "which",
-        "uname",
-        "whoami",
-        "id",
-        "tree",
-        "grep",
-        "rg",
+        "!", "(", ")", "-not", "-a", "-and", "-o", "-or",
+        "-print", "-print0", "-prune", "-empty", "-true", "-false", "-depth", "-xdev", "-mount",
+        "-readable", "-writable", "-executable", "-nouser", "-nogroup", "-quit", "-ls",
     }
 )
-_SAFE_GIT_SUBCOMMANDS: frozenset[str] = frozenset(
+_FIND_VALUE_TOKENS: frozenset[str] = frozenset(
     {
-        "status",
-        "diff",
-        "log",
-        "show",
-        "rev-parse",
-        "describe",
+        "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex",
+        "-regextype", "-lname", "-ilname", "-type", "-xtype", "-maxdepth", "-mindepth", "-size",
+        "-mtime", "-mmin", "-atime", "-amin", "-ctime", "-cmin", "-perm", "-user", "-group",
+        "-uid", "-gid", "-links", "-inum", "-printf",
     }
 )
-_FIND_UNSAFE_FLAGS: frozenset[str] = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete"})
+_FIND_PATH_VALUE_TOKENS: frozenset[str] = frozenset({"-newer", "-anewer", "-cnewer", "-samefile"})
 
 
 @dataclass(frozen=True)
@@ -147,37 +251,142 @@ def _resolve_path_in_project(raw_path: str | os.PathLike, project_dir: str) -> P
     return p.resolve()
 
 
-def is_safe_readonly_shell_command(command: str) -> bool:
-    """严格判断一条 shell 命令是否为无副作用的只读命令（拒绝任何链式拼接、重定向或命令替换）。"""
+def _shell_path_in_workspace(raw: str, root: Path) -> bool:
+    if not raw or _SHELL_GLOB_RE.search(raw):
+        return False
+    try:
+        _resolve_workspace_path(root, raw)
+    except ValueError:
+        return False
+    return True
+
+
+def _check_program_args(spec: _ShellProgramSpec, args: list[str], root: Path) -> bool:
+    positionals: list[str] = []
+    has_pattern_flag = False
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        i += 1
+        if tok == "--":
+            positionals.extend(args[i:])
+            break
+        if not tok.startswith("-") or tok == "-":
+            positionals.append(tok)
+            continue
+        if spec.numeric_flag and re.fullmatch(r"-\d+", tok):
+            continue
+        if tok.startswith("--"):
+            name, eq, _value = tok.partition("=")
+            if tok in spec.flags:
+                continue
+            if name in spec.value_flags or name in spec.pattern_flags:
+                if name in spec.pattern_flags:
+                    has_pattern_flag = True
+                if not eq:
+                    if i >= len(args):
+                        return False
+                    i += 1
+                continue
+            return False
+        if tok in spec.flags:
+            continue
+        # 短参数簇：`-rn`、`-n5`、`-A3`
+        cluster = tok[1:]
+        j = 0
+        while j < len(cluster):
+            flag = "-" + cluster[j]
+            j += 1
+            if flag in spec.value_flags or flag in spec.pattern_flags:
+                if flag in spec.pattern_flags:
+                    has_pattern_flag = True
+                if j >= len(cluster):
+                    if i >= len(args):
+                        return False
+                    i += 1
+                break
+            if flag not in spec.flags:
+                return False
+
+    if spec.pattern_first and not has_pattern_flag:
+        if not positionals:
+            return False
+        positionals = positionals[1:]
+    if spec.max_positionals is not None and len(positionals) > spec.max_positionals:
+        return False
+    if spec.positionals_are_paths:
+        return all(_shell_path_in_workspace(p, root) for p in positionals)
+    return all(not _SHELL_GLOB_RE.search(p) for p in positionals)
+
+
+def _check_find_args(args: list[str], root: Path) -> bool:
+    i = 0
+    while i < len(args) and args[i] in _FIND_OPTION_FLAGS:
+        i += 1
+    while i < len(args) and not (args[i].startswith("-") or args[i] in ("!", "(", ")")):
+        if not _shell_path_in_workspace(args[i], root):
+            return False
+        i += 1
+    while i < len(args):
+        tok = args[i]
+        i += 1
+        if tok in _FIND_NOARG_TOKENS:
+            continue
+        if tok in _FIND_VALUE_TOKENS or tok in _FIND_PATH_VALUE_TOKENS:
+            if i >= len(args):
+                return False
+            if tok in _FIND_PATH_VALUE_TOKENS and not _shell_path_in_workspace(args[i], root):
+                return False
+            i += 1
+            continue
+        return False
+    return True
+
+
+def safe_readonly_shell_argv(command: str, project_dir: str | os.PathLike | None = None) -> list[str] | None:
+    """若命令是可自动放行的只读命令，返回应以 `shell=False` 执行的 argv（首项为程序绝对路径）；否则返回 None。
+
+    规则：拒绝任何 shell 元字符；程序必须是白名单内的裸程序名，且解析出的可执行文件不得位于工作区内；
+    每个参数必须在该程序的参数白名单中；所有路径参数必须解析（含符号链接）后仍位于工作区内且不含通配符。
+    """
     cmd = (command or "").strip()
-    if not cmd:
-        return False
-    if _SHELL_META_RE.search(cmd):
-        return False
+    if not cmd or _SHELL_META_RE.search(cmd):
+        return None
     try:
         tokens = shlex.split(cmd)
     except ValueError:
-        return False
+        return None
     if not tokens:
-        return False
+        return None
 
-    exe = Path(tokens[0]).name
-    if exe == "git":
-        if len(tokens) < 2:
-            return False
-        sub = tokens[1]
-        if sub in _SAFE_GIT_SUBCOMMANDS:
-            return True
-        if sub == "branch":
-            # 仅允许不带修改参数（如 -d/-D/-m/-M/-c/-C/-f/--delete/--move/--copy）的只读查询
-            unsafe_branch_flags = {"-d", "-D", "-m", "-M", "-c", "-C", "-f", "--delete", "--move", "--copy"}
-            return not any(tok in unsafe_branch_flags for tok in tokens[2:])
-        return False
+    exe = tokens[0]
+    if "/" in exe or "\\" in exe or (exe not in _SAFE_READONLY_SHELL_SPECS and exe != "find"):
+        return None
 
+    root = Path(project_dir if project_dir is not None else os.getcwd()).expanduser().resolve()
+    resolved_exe = shutil.which(exe)
+    if not resolved_exe:
+        return None
+    exe_path = Path(resolved_exe).resolve()
+    try:
+        exe_path.relative_to(root)
+        return None
+    except ValueError:
+        pass
+
+    args = tokens[1:]
     if exe == "find":
-        return not any(tok in _FIND_UNSAFE_FLAGS for tok in tokens[1:])
+        ok = _check_find_args(args, root)
+    else:
+        ok = _check_program_args(_SAFE_READONLY_SHELL_SPECS[exe], args, root)
+    if not ok:
+        return None
+    return [str(exe_path), *args]
 
-    return exe in _SAFE_READONLY_SHELL_BINS
+
+def is_safe_readonly_shell_command(command: str, project_dir: str | os.PathLike | None = None) -> bool:
+    """严格判断一条 shell 命令是否为无副作用、只读取工作区内容的命令（`project_dir` 缺省为当前目录）。"""
+    return safe_readonly_shell_argv(command, project_dir) is not None
 
 
 class HarnessInterlock:
@@ -587,7 +796,7 @@ class HarnessInterlock:
                 )
             if eff_risk == "shell":
                 cmd = str(safe_args.get("command") or safe_args.get("cmd") or "")
-                if is_safe_readonly_shell_command(cmd):
+                if is_safe_readonly_shell_command(cmd, project_dir):
                     return InterlockOutcome(
                         allowed=True,
                         hard_denied=False,
