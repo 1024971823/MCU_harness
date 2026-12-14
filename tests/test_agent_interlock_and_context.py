@@ -451,6 +451,7 @@ class TestReadonlyShellClassifier(unittest.TestCase):
             "sh run.sh",
             "pwd extra",
             "cat src/main.c\\",
+            "cat ' src/main.c'",
         ):
             self.assertFalse(is_safe_readonly_shell_command(cmd, self.root), msg=cmd)
 

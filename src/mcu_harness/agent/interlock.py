@@ -252,7 +252,7 @@ def _resolve_path_in_project(raw_path: str | os.PathLike, project_dir: str) -> P
 
 
 def _shell_path_in_workspace(raw: str, root: Path) -> bool:
-    if not raw or _SHELL_GLOB_RE.search(raw):
+    if not raw or raw != raw.strip() or _SHELL_GLOB_RE.search(raw):
         return False
     try:
         _resolve_workspace_path(root, raw)
