@@ -134,7 +134,7 @@ def _resolve_project_dir(args: dict[str, Any], ctx: ToolContext) -> str:
 
 
 def _expand_home(raw: str) -> str:
-    return os.path.expanduser(raw) if raw == "~" or raw.startswith("~/") else raw
+    return os.path.expanduser(raw) if raw == "~" or raw[:2] in ("~/", "~" + os.sep) else raw
 
 
 def _contain_build_path(ctx: ToolContext, base_dir: str, raw: Any) -> str | None:
