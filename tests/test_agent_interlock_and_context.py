@@ -482,6 +482,14 @@ class TestReadonlyShellClassifier(unittest.TestCase):
         finally:
             os.environ["PATH"] = old_path
 
+    def test_rg_argv_ignores_ripgrep_config(self) -> None:
+        from mcu_harness.agent.interlock import safe_readonly_shell_argv
+
+        argv = safe_readonly_shell_argv("rg -n main src", self.root)
+        if argv is None:
+            self.skipTest("ripgrep not installed")
+        self.assertEqual(argv[1:], ["--no-config", "-n", "main", "src"])
+
     def test_auto_safe_interlock_gates_bypasses(self) -> None:
         inter = HarnessInterlock(mode="auto_safe", safety_guard=SafetyGuard())
         calls: list[ApprovalRequest] = []

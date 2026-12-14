@@ -386,6 +386,9 @@ def safe_readonly_shell_argv(command: str, project_dir: str | os.PathLike | None
         ok = _check_program_args(_SAFE_READONLY_SHELL_SPECS[exe], args, root)
     if not ok:
         return None
+    if exe == "rg":
+        # 忽略 RIPGREP_CONFIG_PATH，防止配置文件注入白名单外参数（如 --pre）
+        args = ["--no-config", *args]
     return [str(exe_path), *args]
 
 
