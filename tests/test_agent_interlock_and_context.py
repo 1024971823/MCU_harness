@@ -407,6 +407,16 @@ class TestHarnessInterlock(unittest.TestCase):
             self.assertEqual(len(calls), 4)
             self.assertEqual({c.tool_name for c in calls}, {"build_firmware", "generate_compile_commands"})
 
+            smuggled = interlock.authorize(
+                "build_firmware",
+                "shell",
+                {"makefile": "evil.mk", "command": "ls"},
+                project_dir=tmp,
+                approver=approver,
+            )
+            self.assertFalse(smuggled.allowed)
+            self.assertEqual(len(calls), 5)
+
 
 
 class TestContextStatusCardAndPlaybooks(unittest.TestCase):

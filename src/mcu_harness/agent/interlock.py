@@ -513,8 +513,8 @@ class HarnessInterlock:
             proj = args.get("project_dir") or details.get("project_dir") or "."
             mf = args.get("makefile")
             sys_name = args.get("build_system") or "auto"
-            mf_txt = f", makefile={mf}" if mf else ""
-            return f"{tool_name}: run {sys_name} build recipes in {proj}{mf_txt}"
+            mf_txt = f", makefile={str(mf)!r}" if mf else ""
+            return f"{tool_name}: run {str(sys_name)!r} build recipes in {str(proj)!r}{mf_txt}"
         if effective_risk == "shell":
             cmd = str(args.get("command") or args.get("cmd") or "").strip()
             short_cmd = cmd if len(cmd) <= 80 else cmd[:77] + "..."
@@ -601,7 +601,7 @@ class HarnessInterlock:
                     hard_denied=False,
                     reason=f"Workspace write '{tool_name}' auto-approved under mode='auto_safe'.",
                 )
-            if eff_risk == "shell":
+            if eff_risk == "shell" and tool_name not in _COMMAND_EXECUTING_TOOLS:
                 cmd = str(safe_args.get("command") or safe_args.get("cmd") or "")
                 if is_safe_readonly_shell_command(cmd):
                     return InterlockOutcome(
