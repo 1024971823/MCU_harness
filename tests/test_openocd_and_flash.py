@@ -25,6 +25,7 @@ from mcu_harness.probe import (
     OpenOCDProbe,
     ProbeError,
     ProbeManager,
+    normalize_core_reg_names,
 )
 from mcu_harness.probe.cli import main as probe_cli_main
 
@@ -361,6 +362,15 @@ class TestOpenOCDProbeRealSocket(unittest.TestCase):
                     self.assertEqual(srv.commands, before, msg=f"TCL sent for {bad!r}")
 
                 self.assertEqual(probe.read_core_regs([" PC "]), {"pc": 0x08000200})
+
+                self.assertEqual(normalize_core_reg_names(["R13 (SP)", "msplim_ns"], allow_native=True), ["r13 (sp)", "msplim_ns"])
+                for bad in (["pc}; exec id; {"], ["r13 (sp) [exec id]"], ["r13 (sp}"]):
+                    with self.assertRaisesRegex(ProbeError, "Invalid register name"):
+                        normalize_core_reg_names(bad, allow_native=True)
+                before = list(srv.commands)
+                with self.assertRaisesRegex(ProbeError, "Invalid register name"):
+                    probe.read_core_regs(["R13 (SP)"])
+                self.assertEqual(srv.commands, before)
 
                 for name in ("a}; exec id; {b.elf", "a[exec id].elf", "a$x.elf", "a;b.elf", "a\\b.elf", "a\nb.elf"):
                     fw = root / name

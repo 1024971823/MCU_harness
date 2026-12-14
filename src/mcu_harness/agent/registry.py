@@ -456,7 +456,7 @@ def _handle_probe_control(args: dict[str, Any], ctx: ToolContext) -> dict[str, A
                 ctx.safety_guard.record_audit("reset", probe.info().device, detail=f"halt={halt_on_reset}")
                 return res.to_dict()
         if act == "regs":
-            reg_names = normalize_core_reg_names(args.get("reg_names"))
+            reg_names = normalize_core_reg_names(args.get("reg_names"), allow_native=True)
             with ctx.probe_manager.session(device=eff_dev, backend=eff_backend) as probe:
                 halted_temp = probe.halt()
                 try:
