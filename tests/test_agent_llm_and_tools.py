@@ -1349,6 +1349,11 @@ class TestToolRegistryAndSecurity(unittest.TestCase):
                     self.assertIn("escapes workspace", res["error"], msg=f"{spec.name} {args}")
             self.assertFalse((out_dir / "pwned").exists())
 
+            with mock.patch.dict(os.environ, {"HOME": str(root.parent)}):
+                res = bf.handler({"project_dir": "~/" + root.name + "/fw", "build_system": "make"}, ctx)
+            self.assertNotIn("escapes workspace", res.get("error", ""))
+            self.assertIn(str(root.resolve() / "fw"), res.get("error", "") + res.get("message", ""))
+
     def test_cross_provider_reasoning_effort_mapping_and_precedence(self) -> None:
         state = _MockHttpState()
 

@@ -147,7 +147,7 @@ def _resolve_build_project_dir(args: dict[str, Any], ctx: ToolContext) -> str:
     raw = args.get("project_dir")
     if raw is None or not str(raw).strip():
         return str(_resolve_workspace_path(ctx.project_dir, "."))
-    return str(_resolve_workspace_path(ctx.project_dir, str(raw).strip()))
+    return str(_resolve_workspace_path(ctx.project_dir, str(Path(str(raw).strip()).expanduser())))
 
 
 def _try_profile(ctx: ToolContext, project_dir: str | None = None) -> ProjectProfile | None:
