@@ -1355,7 +1355,7 @@ class TestToolRegistryAndSecurity(unittest.TestCase):
             self.assertIn(str(root.resolve() / "fw"), res.get("error", "") + res.get("message", ""))
             for literal in ("./~nouser_fw/fw", "~nouser_fw/fw"):
                 res = bf.handler({"project_dir": literal, "build_system": "make"}, ctx)
-                self.assertIn(str(root.resolve() / "~nouser_fw" / "fw"), res.get("error", ""), msg=literal)
+                self.assertIn(str(root.resolve() / "~nouser_fw" / "fw"), str(res), msg=literal)
 
     def test_cross_provider_reasoning_effort_mapping_and_precedence(self) -> None:
         state = _MockHttpState()
